@@ -1,0 +1,946 @@
+// Lumicore – Verwaltung: Displays, Raster-Editor und Widget-Einstellungen.
+(() => {
+  'use strict';
+
+  const { Stage, connect, place, esc } = window.Lumicore;
+  const $ = (selector, root = document) => root.querySelector(selector);
+
+  const S = {
+    meta: null,
+    settings: null,
+    displays: [],
+    display: null,
+    widgets: [],
+    selected: null,
+    selectAfter: null,
+    connection: null,
+    dragging: false,
+    pending: null,
+    /** Das offene Formular enthält Änderungen, die noch nicht gespeichert sind. */
+    dirty: false,
+    /** Speichert das offene Formular; liefert `true` bei Erfolg. */
+    save: null,
+    /** Anzahl laufender Layout-Änderungen; solange sie laufen, warten neue Zustände. */
+    busy: 0,
+    queue: Promise.resolve(),
+  };
+
+  const RESOLUTIONS = [
+    [1920, 1080, 'Full HD · 1920 × 1080'],
+    [2560, 1440, 'QHD · 2560 × 1440'],
+    [3840, 2160, '4K · 3840 × 2160'],
+    [1280, 800, 'Tablet · 1280 × 800'],
+    [1024, 600, '7-Zoll-Panel · 1024 × 600'],
+  ];
+  const BACKGROUNDS = { '#000000': 'Mirror-Black (OLED, Spionspiegel)', '#0f172a': 'Slate (normales Display)' };
+  const FONT_LABELS = { inter: 'Inter (Standard)', roboto: 'Roboto', serif: 'Serif', mono: 'Monospace' };
+
+  const stage = new Stage($('#stage'), { editor: true, onWidget: decorate });
+  const panel = $('#panel');
+
+  // ------------------------------------------------------------------ API
+
+  async function api(method, path, body) {
+    const response = await fetch(`/api${path}`, {
+      method,
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (response.status === 204) return null;
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(data?.error || `Anfrage fehlgeschlagen (HTTP ${response.status})`);
+    return data;
+  }
+
+  let toastTimer;
+  function toast(message, isError = false) {
+    const el = $('#toast');
+    el.textContent = message;
+    el.classList.toggle('is-error', isError);
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (el.hidden = true), isError ? 6000 : 2500);
+  }
+
+  /** Führt eine Aktion aus und zeigt Fehler als Hinweis an. */
+  async function attempt(action, success) {
+    try {
+      const result = await action();
+      if (success) toast(success);
+      return result;
+    } catch (error) {
+      toast(error.message, true);
+      return undefined;
+    }
+  }
+
+  const kindOf = (type) => S.meta.widget_types.find((k) => k.type === type);
+
+  // ------------------------------------------------------------- Displays
+
+  async function loadDisplays() {
+    S.displays = await api('GET', '/displays');
+  }
+
+  function selectDisplay(id) {
+    const display = S.displays.find((d) => d.id === id) || S.displays[0];
+    if (!display) return;
+    S.display = display;
+    S.selected = null;
+    S.pending = null;
+    S.widgets = [];
+    S.connection?.close();
+    stage.clear();
+    sizeStage();
+    S.connection = connect(display.slug, onMessage);
+    history.replaceState(null, '', `#${display.slug}`);
+    renderTabs();
+    renderPanel();
+  }
+
+  function renderTabs() {
+    $('#tabs').innerHTML = S.displays
+      .map((d) => `<button type="button" class="tab${d.id === S.display?.id ? ' is-active' : ''}" data-id="${d.id}">${esc(d.name)}</button>`)
+      .join('');
+    if (S.display) $('#open-display').href = `/display/${encodeURIComponent(S.display.slug)}`;
+  }
+
+  $('#tabs').addEventListener('click', async (event) => {
+    const tab = event.target.closest('.tab');
+    if (!tab) return;
+    const id = Number(tab.dataset.id);
+    if (id !== S.display?.id && (await confirmLeave())) selectDisplay(id);
+  });
+
+  $('#add-display').addEventListener('click', async () => {
+    if (!(await confirmLeave())) return;
+    let n = S.displays.length + 1;
+    while (S.displays.some((d) => d.slug === `display-${n}`)) n += 1;
+    const created = await attempt(() => api('POST', '/displays', { name: `Display ${n}`, slug: `display-${n}` }));
+    if (!created) return;
+    await loadDisplays();
+    selectDisplay(created.id);
+    toast('Display angelegt');
+  });
+
+  function sizeStage() {
+    const { width, height } = S.display.theme;
+    const el = stage.el;
+    el.style.aspectRatio = `${width} / ${height}`;
+    // Hochformat-Displays sollen den Editor nicht über die Fensterhöhe hinaus strecken.
+    el.style.maxWidth = `calc((100vh - 200px) * ${width / height})`;
+  }
+
+  // ------------------------------------------------------- Live-Zustand
+
+  function onMessage(message) {
+    if (message.type === 'state') {
+      if (S.dragging || S.busy) S.pending = message;
+      else applyState(message);
+    } else if (message.type === 'data') {
+      stage.setData(message.widget_id, message.entry);
+      const widget = S.widgets.find((w) => w.id === message.widget_id);
+      if (widget) widget.status = { updated_at: message.entry.updated_at, last_error: message.entry.last_error };
+      if (S.selected === message.widget_id) renderStatus();
+    } else if (message.type === 'missing' || message.type === 'gone') {
+      // Das Display wurde umbenannt oder gelöscht: Liste neu laden.
+      const id = S.display?.id;
+      loadDisplays().then(() => selectDisplay(id));
+    }
+  }
+
+  async function applyState(message) {
+    const display = message.display;
+    if (display.id !== S.display?.id) return;
+    const index = S.displays.findIndex((d) => d.id === display.id);
+    if (index >= 0) S.displays[index] = display;
+    S.display = display;
+    sizeStage();
+    stage.apply(message);
+    drawCells();
+    for (const item of stage.items.values()) describe(item);
+    syncLayoutFields();
+    renderTabs();
+
+    const widgets = await attempt(() => api('GET', `/displays/${display.id}/widgets`));
+    if (!widgets || display.id !== S.display?.id) return;
+    S.widgets = widgets;
+    if (S.selectAfter) {
+      S.selected = S.selectAfter;
+      S.selectAfter = null;
+      renderPanel();
+    } else if (S.selected && !widgets.some((w) => w.id === S.selected)) {
+      S.selected = null;
+      renderPanel();
+    }
+    markSelection();
+  }
+
+  function flushPending() {
+    if (S.dragging || S.busy) return;
+    const message = S.pending;
+    S.pending = null;
+    if (message) applyState(message);
+  }
+
+  /** Zeichnet die leeren Rasterzellen hinter den Widgets. */
+  function drawCells() {
+    const cols = S.display.grid_cols;
+    const rows = S.display.theme.grid_rows;
+    const key = `${cols}x${rows}`;
+    if (stage.grid.dataset.cells === key) return;
+    stage.grid.querySelectorAll('.cell').forEach((cell) => cell.remove());
+    const fragment = document.createDocumentFragment();
+    for (let y = 0; y < rows; y += 1) {
+      for (let x = 0; x < cols; x += 1) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.style.gridColumn = x + 1;
+        cell.style.gridRow = y + 1;
+        fragment.append(cell);
+      }
+    }
+    stage.grid.prepend(fragment);
+    stage.grid.dataset.cells = key;
+  }
+
+  function markSelection() {
+    for (const [id, item] of stage.items) {
+      item.el.classList.toggle('is-selected', id === S.selected);
+      item.el.setAttribute('aria-pressed', String(id === S.selected));
+    }
+  }
+
+  async function select(id) {
+    if (id === S.selected || !(await confirmLeave())) return;
+    S.selected = id;
+    markSelection();
+    renderPanel();
+  }
+
+  // ------------------------------------------- Ungespeicherte Änderungen
+
+  function setDirty(dirty) {
+    S.dirty = dirty;
+    const note = $('#dirty-note');
+    if (note) note.hidden = !dirty;
+  }
+
+  // Felder mit data-live (Position und Größe) wirken sofort und zählen nicht als ungespeichert.
+  const trackDirty = (event) => {
+    if (event.target.closest('form') && !event.target.closest('[data-live]')) setDirty(true);
+  };
+  panel.addEventListener('input', trackDirty);
+  panel.addEventListener('change', trackDirty);
+
+  window.addEventListener('beforeunload', (event) => {
+    if (!S.dirty) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
+
+  const unsavedDialog = $('#unsaved-dialog');
+  unsavedDialog.addEventListener('click', (event) => {
+    const choice = event.target.closest('[data-choice]')?.dataset.choice;
+    if (choice) unsavedDialog.close(choice);
+  });
+
+  /**
+   * Fragt vor dem Verlassen eines geänderten Formulars nach.
+   * Liefert `true`, wenn fortgefahren werden darf.
+   */
+  async function confirmLeave() {
+    if (!S.dirty) return true;
+    const choice = await new Promise((resolve) => {
+      unsavedDialog.returnValue = '';
+      unsavedDialog.addEventListener('close', () => resolve(unsavedDialog.returnValue || 'cancel'), { once: true });
+      unsavedDialog.showModal();
+    });
+    if (choice === 'discard') {
+      setDirty(false);
+      return true;
+    }
+    if (choice === 'save') return (await S.save?.()) === true;
+    return false;
+  }
+
+  // ------------------------------------------------- Position und Größe
+
+  const LAYOUT_KEYS = ['grid_x', 'grid_y', 'grid_w', 'grid_h'];
+  const rectOf = (widget) => Object.fromEntries(LAYOUT_KEYS.map((key) => [key, widget[key]]));
+
+  function label(widget) {
+    const kind = kindOf(widget.widget_type);
+    const title = widget.title ? ` „${widget.title}“` : '';
+    const hidden = widget.enabled ? '' : ', ausgeblendet';
+    return `${kind?.name || widget.widget_type}${title}: Spalte ${widget.grid_x + 1}, Zeile ${widget.grid_y + 1}, ${widget.grid_w} breit, ${widget.grid_h} hoch${hidden}`;
+  }
+
+  function describe(item) {
+    item.el.setAttribute('aria-label', label(item.widget));
+  }
+
+  /** Prüft, ob ein Rechteck im Raster liegt und die Mindestgröße des Widgets einhält. */
+  function fits(widget, rect) {
+    const kind = kindOf(widget.widget_type) || { min_w: 1, min_h: 1 };
+    return (
+      rect.grid_x >= 0 &&
+      rect.grid_y >= 0 &&
+      rect.grid_w >= Math.min(kind.min_w, widget.grid_w) &&
+      rect.grid_h >= Math.min(kind.min_h, widget.grid_h) &&
+      rect.grid_x + rect.grid_w <= S.display.grid_cols &&
+      rect.grid_y + rect.grid_h <= S.display.theme.grid_rows
+    );
+  }
+
+  /**
+   * Ändert Position oder Größe eines Widgets. Änderungen laufen nacheinander, damit
+   * schnelle Tastendrücke aufeinander aufbauen. `compute` erhält den aktuellen Stand
+   * und liefert das neue Rechteck oder `null`, wenn nichts geschehen soll.
+   */
+  function queueLayout(id, compute) {
+    S.busy += 1;
+    S.queue = S.queue
+      .then(async () => {
+        const item = stage.items.get(id);
+        if (!item) return;
+        const before = item.widget;
+        const rect = compute(before);
+        if (!rect || LAYOUT_KEYS.every((key) => rect[key] === before[key])) return;
+        const show = (widget) => {
+          item.widget = widget;
+          place(item.el, widget);
+          describe(item);
+          syncLayoutFields();
+        };
+        show({ ...before, ...rect });
+        const saved = await attempt(async () => {
+          await api('PUT', `/displays/${S.display.id}/layout`, [{ id, ...rect }]);
+          return true;
+        });
+        if (saved) $('#live').textContent = label(item.widget);
+        else show(before);
+      })
+      .finally(() => {
+        S.busy -= 1;
+        flushPending();
+      });
+  }
+
+  /** Hält die Felder „Position und Größe“ im Panel auf dem Stand der Bühne. */
+  function syncLayoutFields(force = false) {
+    const form = $('#widget-form');
+    const item = stage.items.get(S.selected);
+    if (!form || !item || !form.elements['lay.x']) return;
+    const w = item.widget;
+    const cols = S.display.grid_cols;
+    const rows = S.display.theme.grid_rows;
+    const set = (name, value, max) => {
+      const input = form.elements[name];
+      // Ein Feld, in dem gerade getippt wird, bleibt unangetastet.
+      if (force || document.activeElement !== input) input.value = value;
+      input.max = max;
+    };
+    set('lay.x', w.grid_x + 1, cols);
+    set('lay.y', w.grid_y + 1, rows);
+    set('lay.w', w.grid_w, cols);
+    set('lay.h', w.grid_h, rows);
+  }
+
+  const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+  function onWidgetKey(event, id) {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      select(id);
+      return;
+    }
+    const delta = ARROWS[event.key];
+    if (!delta) return;
+    event.preventDefault();
+    const resize = event.shiftKey;
+    queueLayout(id, (widget) => {
+      const rect = rectOf(widget);
+      rect[resize ? 'grid_w' : 'grid_x'] += delta[0];
+      rect[resize ? 'grid_h' : 'grid_y'] += delta[1];
+      if (!fits(widget, rect)) return null;
+      if (collides(id, rect)) {
+        toast('Dort liegt bereits ein Widget', true);
+        return null;
+      }
+      return rect;
+    });
+  }
+
+  stage.grid.addEventListener('pointerdown', (event) => {
+    if (event.target.classList.contains('cell') || event.target === stage.grid) select(null);
+  });
+
+  // ------------------------------------------------------ Ziehen & Größe
+
+  function decorate(el, id) {
+    const handle = document.createElement('div');
+    handle.className = 'handle';
+    handle.title = 'Größe ändern';
+    // Für Tastatur und Screenreader gibt es Pfeiltasten und die Felder im Panel.
+    handle.setAttribute('aria-hidden', 'true');
+    el.append(handle);
+    el.tabIndex = 0;
+    el.setAttribute('role', 'button');
+    el.setAttribute('aria-describedby', 'editor-hint');
+    el.addEventListener('pointerdown', (event) => beginDrag(event, id, event.target === handle ? 'resize' : 'move'));
+    el.addEventListener('keydown', (event) => onWidgetKey(event, id));
+  }
+
+  function collides(id, rect) {
+    for (const [otherId, item] of stage.items) {
+      if (otherId === id) continue;
+      const o = item.widget;
+      if (
+        rect.grid_x < o.grid_x + o.grid_w &&
+        o.grid_x < rect.grid_x + rect.grid_w &&
+        rect.grid_y < o.grid_y + o.grid_h &&
+        o.grid_y < rect.grid_y + rect.grid_h
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+
+  function beginDrag(event, id, mode) {
+    if (event.button > 0 || S.dragging) return;
+    const item = stage.items.get(id);
+    if (!item) return;
+    event.preventDefault();
+    item.el.focus({ preventScroll: true });
+
+    const el = item.el;
+    const widget = item.widget;
+    const kind = kindOf(widget.widget_type) || { min_w: 1, min_h: 1 };
+    const cols = S.display.grid_cols;
+    const rows = S.display.theme.grid_rows;
+    const box = stage.grid.getBoundingClientRect();
+    const cellW = box.width / cols;
+    const cellH = box.height / rows;
+    const origin = { x: event.clientX, y: event.clientY };
+    const rect = { grid_x: widget.grid_x, grid_y: widget.grid_y, grid_w: widget.grid_w, grid_h: widget.grid_h };
+    let moved = false;
+
+    S.dragging = true;
+    try {
+      el.setPointerCapture(event.pointerId);
+    } catch {
+      // Ohne Pointer-Capture funktioniert das Ziehen weiter, solange der Zeiger über dem Widget bleibt.
+    }
+
+    const onMove = (ev) => {
+      const dx = ev.clientX - origin.x;
+      const dy = ev.clientY - origin.y;
+      if (!moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+      moved = true;
+      const stepX = Math.round(dx / cellW);
+      const stepY = Math.round(dy / cellH);
+      if (mode === 'move') {
+        rect.grid_x = clamp(widget.grid_x + stepX, 0, cols - widget.grid_w);
+        rect.grid_y = clamp(widget.grid_y + stepY, 0, rows - widget.grid_h);
+      } else {
+        rect.grid_w = clamp(widget.grid_w + stepX, Math.min(kind.min_w, widget.grid_w), cols - widget.grid_x);
+        rect.grid_h = clamp(widget.grid_h + stepY, Math.min(kind.min_h, widget.grid_h), rows - widget.grid_y);
+      }
+      place(el, rect);
+      el.classList.add('is-dragging');
+      el.classList.toggle('is-invalid', collides(id, rect));
+    };
+
+    const onEnd = async (ev) => {
+      el.removeEventListener('pointermove', onMove);
+      el.removeEventListener('pointerup', onEnd);
+      el.removeEventListener('pointercancel', onEnd);
+      if (el.hasPointerCapture(ev.pointerId)) el.releasePointerCapture(ev.pointerId);
+      el.classList.remove('is-dragging', 'is-invalid');
+
+      const changed = ['grid_x', 'grid_y', 'grid_w', 'grid_h'].some((key) => rect[key] !== widget[key]);
+      if (!moved) {
+        select(id);
+      } else if (ev.type === 'pointercancel' || !changed || collides(id, rect)) {
+        place(el, widget);
+        if (changed && ev.type !== 'pointercancel') toast('Dort liegt bereits ein Widget', true);
+      } else {
+        queueLayout(id, () => ({ ...rect }));
+      }
+      S.dragging = false;
+      flushPending();
+    };
+
+    el.addEventListener('pointermove', onMove);
+    el.addEventListener('pointerup', onEnd);
+    el.addEventListener('pointercancel', onEnd);
+  }
+
+  // -------------------------------------------------------------- Palette
+
+  function renderPalette() {
+    $('#palette').innerHTML = S.meta.widget_types
+      .map((k) => `<button type="button" class="btn" data-type="${esc(k.type)}" title="${esc(k.description)}">+ ${esc(k.name)}</button>`)
+      .join('');
+  }
+
+  $('#palette').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-type]');
+    if (!button || !S.display || !(await confirmLeave())) return;
+    const created = await attempt(() => api('POST', `/displays/${S.display.id}/widgets`, { widget_type: button.dataset.type }));
+    if (!created) return;
+    // Die Auswahl folgt, sobald der neue Zustand per WebSocket eintrifft.
+    S.selectAfter = created.id;
+  });
+
+  // ---------------------------------------------------------------- Panel
+
+  function renderPanel() {
+    setDirty(false);
+    S.save = null;
+    const widget = S.widgets.find((w) => w.id === S.selected);
+    if (widget) renderWidgetPanel(widget);
+    else if (S.display) renderDisplayPanel();
+  }
+
+  const field = (label, control, help = '') =>
+    `<label class="field"><span>${esc(label)}</span>${control}${help ? `<small>${esc(help)}</small>` : ''}</label>`;
+
+  const options = (pairs, current) =>
+    pairs.map(([value, label]) => `<option value="${esc(value)}"${String(value) === String(current) ? ' selected' : ''}>${esc(label)}</option>`).join('');
+
+  function renderDisplayPanel() {
+    const d = S.display;
+    const t = d.theme;
+    const background = t.background.toLowerCase();
+    const isCustom = !(background in BACKGROUNDS);
+    const landscape = t.width >= t.height;
+    const resolutionKey = `${Math.max(t.width, t.height)}x${Math.min(t.width, t.height)}`;
+    const known = RESOLUTIONS.some(([w, h]) => `${w}x${h}` === resolutionKey);
+
+    panel.innerHTML = `
+      <h2>Display</h2>
+      <p class="muted">Auflösung, Raster und Aussehen dieses Displays.</p>
+      <form id="display-form">
+        ${field('Name', `<input name="name" value="${esc(d.name)}" maxlength="80" required>`)}
+        ${field('Kurzname', `<input name="slug" value="${esc(d.slug)}" maxlength="40" pattern="[a-z0-9]+(-[a-z0-9]+)*" required>`, 'Teil der Adresse, z. B. flur. Nur a–z, 0–9 und Bindestriche.')}
+        ${field(
+          'Auflösung',
+          `<select name="resolution">${options(
+            [...RESOLUTIONS.map(([w, h, label]) => [`${w}x${h}`, label]), ['custom', 'Benutzerdefiniert']],
+            known ? resolutionKey : 'custom',
+          )}</select>`,
+        )}
+        <div class="cols">
+          ${field('Breite (px)', `<input name="width" type="number" min="240" max="16384" value="${t.width}" required>`)}
+          ${field('Höhe (px)', `<input name="height" type="number" min="240" max="16384" value="${t.height}" required>`)}
+        </div>
+        ${field(
+          'Ausrichtung',
+          `<select name="orientation">${options([['landscape', 'Querformat'], ['portrait', 'Hochformat']], landscape ? 'landscape' : 'portrait')}</select>`,
+        )}
+        ${field('Rasterzeilen', `<input name="grid_rows" type="number" min="2" max="48" value="${t.grid_rows}" required>`, `Das Raster hat immer ${d.grid_cols} Spalten.`)}
+        ${field(
+          'Hintergrund',
+          `<select name="background_preset">${options([...Object.entries(BACKGROUNDS), ['custom', 'Eigene Farbe']], isCustom ? 'custom' : background)}</select>`,
+        )}
+        <label class="field" id="custom-background"${isCustom ? '' : ' hidden'}>
+          <span>Eigene Hintergrundfarbe</span>
+          <input name="background" type="color" value="${esc(toColorInput(t.background))}">
+        </label>
+        <div class="cols">
+          ${field('Textfarbe', `<input name="text_color" type="color" value="${esc(toColorInput(t.text_color))}">`)}
+          ${field('Akzentfarbe', `<input name="accent" type="color" value="${esc(toColorInput(t.accent))}">`)}
+        </div>
+        ${field('Schrift', `<select name="font_family">${options(S.meta.fonts.map((f) => [f, FONT_LABELS[f] || f]), t.font_family)}</select>`)}
+        <label class="field">
+          <span>Schriftgröße: <output id="scale-out">${Math.round(t.scale * 100)}</output> %</span>
+          <input name="scale" type="range" min="0.6" max="1.8" step="0.05" value="${t.scale}">
+        </label>
+        <fieldset class="layout">
+          <legend>Nachtmodus</legend>
+          ${field(
+            'Nachts',
+            `<select name="night_mode">${options([['off', 'Nichts ändern'], ['dim', 'Abdunkeln'], ['black', 'Schwarzes Bild']], t.night_mode)}</select>`,
+          )}
+          <div id="night-times"${t.night_mode === 'off' ? ' hidden' : ''}>
+            <div class="cols">
+              ${field('Von', `<input name="night_start" type="time" value="${esc(t.night_start)}" required>`)}
+              ${field('Bis', `<input name="night_end" type="time" value="${esc(t.night_end)}" required>`)}
+            </div>
+            <label class="field" id="night-brightness"${t.night_mode === 'dim' ? '' : ' hidden'}>
+              <span>Helligkeit nachts: <output id="night-out">${Math.round(t.night_brightness * 100)}</output> %</span>
+              <input name="night_brightness" type="range" min="0.05" max="1" step="0.05" value="${t.night_brightness}">
+            </label>
+            <small>Die Zeiten gelten in der globalen Zeitzone. Ein schwarzes Bild schaltet nur OLED-Pixel wirklich aus; bei LCDs bleibt die Hintergrundbeleuchtung an.</small>
+          </div>
+          <label class="check"><input type="checkbox" name="pixel_shift"${t.pixel_shift ? ' checked' : ''}><span>Einbrennschutz (OLED): Inhalt jede Minute um wenige Pixel versetzen</span></label>
+        </fieldset>
+        <p class="dirty-note" id="dirty-note" hidden>Ungespeicherte Änderungen</p>
+        <div class="actions">
+          <button class="btn primary" type="submit">Speichern</button>
+          <button class="btn" type="button" id="reload-display">Display neu laden</button>
+          <button class="btn danger" type="button" id="delete-display">Löschen</button>
+        </div>
+      </form>
+      <div class="kiosk">Adresse für den Kiosk-Browser<code>${esc(`${S.meta.base_url}/display/${d.slug}`)}</code></div>`;
+
+    const form = $('#display-form');
+    const el = form.elements;
+
+    const applyResolution = () => {
+      if (el.resolution.value === 'custom') return;
+      const [long, short] = el.resolution.value.split('x').map(Number);
+      const portrait = el.orientation.value === 'portrait';
+      el.width.value = portrait ? short : long;
+      el.height.value = portrait ? long : short;
+    };
+    el.resolution.addEventListener('change', applyResolution);
+    el.orientation.addEventListener('change', () => {
+      if (el.resolution.value !== 'custom') return applyResolution();
+      const width = Number(el.width.value);
+      const height = Number(el.height.value);
+      const portrait = el.orientation.value === 'portrait';
+      if (portrait !== height > width) {
+        el.width.value = height;
+        el.height.value = width;
+      }
+    });
+    el.background_preset.addEventListener('change', () => {
+      $('#custom-background').hidden = el.background_preset.value !== 'custom';
+    });
+    el.scale.addEventListener('input', () => {
+      $('#scale-out').textContent = Math.round(el.scale.value * 100);
+    });
+    el.night_mode.addEventListener('change', () => {
+      $('#night-times').hidden = el.night_mode.value === 'off';
+      $('#night-brightness').hidden = el.night_mode.value !== 'dim';
+    });
+    el.night_brightness.addEventListener('input', () => {
+      $('#night-out').textContent = Math.round(el.night_brightness.value * 100);
+    });
+
+    S.save = async () => {
+      if (!form.reportValidity()) return false;
+      const theme = {
+        ...t,
+        width: Number(el.width.value),
+        height: Number(el.height.value),
+        grid_rows: Number(el.grid_rows.value),
+        background: el.background_preset.value === 'custom' ? el.background.value : el.background_preset.value,
+        text_color: el.text_color.value,
+        accent: el.accent.value,
+        font_family: el.font_family.value,
+        scale: Number(el.scale.value),
+        night_mode: el.night_mode.value,
+        night_start: el.night_start.value,
+        night_end: el.night_end.value,
+        night_brightness: Number(el.night_brightness.value),
+        pixel_shift: el.pixel_shift.checked,
+      };
+      const saved = await attempt(
+        () => api('PUT', `/displays/${d.id}`, { name: el.name.value, slug: el.slug.value, theme }),
+        'Display gespeichert',
+      );
+      if (!saved) return false;
+      setDirty(false);
+      const slugChanged = saved.slug !== d.slug;
+      await loadDisplays();
+      if (slugChanged) {
+        selectDisplay(saved.id);
+      } else {
+        S.display = saved;
+        renderTabs();
+        renderPanel();
+      }
+      return true;
+    };
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      S.save();
+    });
+
+    $('#reload-display').addEventListener('click', () =>
+      attempt(() => api('POST', `/displays/${d.id}/reload`), 'Display lädt neu'),
+    );
+    $('#delete-display').addEventListener('click', async () => {
+      if (!confirm(`Display „${d.name}“ mit allen Widgets löschen?`)) return;
+      const done = await attempt(async () => {
+        await api('DELETE', `/displays/${d.id}`);
+        return true;
+      }, 'Display gelöscht');
+      if (!done) return;
+      await loadDisplays();
+      selectDisplay(S.displays[0]?.id);
+    });
+  }
+
+  /** Farbfelder des Browsers verstehen nur #rrggbb. */
+  function toColorInput(color) {
+    const hex = String(color || '').replace('#', '');
+    if (hex.length === 3) return `#${[...hex].map((c) => c + c).join('')}`.toLowerCase();
+    if (hex.length >= 6) return `#${hex.slice(0, 6)}`.toLowerCase();
+    return '#000000';
+  }
+
+  // ------------------------------------------------- Widget-Einstellungen
+
+  function schemaField(key, spec, value) {
+    const name = `cfg.${key}`;
+    const current = value ?? spec.default ?? '';
+    const help = spec.description || '';
+
+    if (spec.type === 'boolean') {
+      return `<label class="check"><input type="checkbox" name="${name}"${current ? ' checked' : ''}><span>${esc(spec.title)}</span></label>`;
+    }
+    if (spec.enum) {
+      const labels = spec['x-enum-labels'] || spec.enum;
+      return field(spec.title, `<select name="${name}">${options(spec.enum.map((v, i) => [v, labels[i]]), current)}</select>`, help);
+    }
+    if (spec.type === 'integer' || spec.type === 'number') {
+      const min = spec.minimum !== undefined ? ` min="${spec.minimum}"` : '';
+      const max = spec.maximum !== undefined ? ` max="${spec.maximum}"` : '';
+      const step = spec.type === 'integer' ? '1' : 'any';
+      return field(spec.title, `<input type="number" name="${name}" value="${esc(current)}" step="${step}"${min}${max}>`, help);
+    }
+    switch (spec['x-widget']) {
+      case 'textarea':
+        return field(spec.title, `<textarea name="${name}" rows="4" spellcheck="false">${esc(current)}</textarea>`, help);
+      case 'color':
+        return field(spec.title, `<input type="color" name="${name}" value="${esc(toColorInput(current))}">`, help);
+      case 'timezone':
+        return field(spec.title, `<input name="${name}" value="${esc(current)}" list="timezones" autocomplete="off">`, help);
+      case 'geocode':
+        return `<div class="field">
+            <span>${esc(spec.title)}</span>
+            <div class="inline">
+              <input name="${name}" value="${esc(current)}" autocomplete="off" data-geocode>
+              <button class="btn" type="button" id="geocode-search">Suchen</button>
+            </div>
+            <div class="results" id="geocode-results"></div>
+            ${help ? `<small>${esc(help)}</small>` : ''}
+          </div>`;
+      default:
+        return field(spec.title, `<input name="${name}" value="${esc(current)}" autocomplete="off">`, help);
+    }
+  }
+
+  function readConfig(form, schema) {
+    const config = {};
+    for (const [key, spec] of Object.entries(schema.properties)) {
+      const input = form.elements[`cfg.${key}`];
+      if (!input) continue;
+      if (spec.type === 'boolean') config[key] = input.checked;
+      else if (spec.type === 'integer' || spec.type === 'number') config[key] = input.value === '' ? null : Number(input.value);
+      else config[key] = input.value;
+    }
+    return config;
+  }
+
+  function renderStatus() {
+    const el = $('#widget-status');
+    const widget = S.widgets.find((w) => w.id === S.selected);
+    if (!el || !widget) return;
+    const status = widget.status || {};
+    const time = status.updated_at
+      ? new Date(status.updated_at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'medium' })
+      : null;
+    el.classList.toggle('is-error', !!status.last_error);
+    if (status.last_error) {
+      el.textContent = `Fehler: ${status.last_error}${time ? ` (letzter gültiger Stand: ${time})` : ''}`;
+    } else {
+      el.textContent = time ? `Zuletzt aktualisiert: ${time}` : 'Noch keine Daten abgerufen';
+    }
+  }
+
+  function renderWidgetPanel(widget) {
+    const kind = kindOf(widget.widget_type);
+    const schema = kind.schema;
+    const order = schema['x-order'] || Object.keys(schema.properties);
+    const fields = order.map((key) => schemaField(key, schema.properties[key], widget.config?.[key])).join('');
+
+    panel.innerHTML = `
+      <button class="link" type="button" id="back">← Display-Einstellungen</button>
+      <h2>${esc(kind.name)}</h2>
+      <p class="muted">${esc(kind.description)}</p>
+      <form id="widget-form">
+        ${field('Titel', `<input name="title" value="${esc(widget.title)}" maxlength="80" placeholder="Ohne Titel">`)}
+        ${fields}
+        ${
+          kind.polls
+            ? field(
+                'Aktualisierung (Sekunden)',
+                `<input name="refresh" type="number" min="${kind.min_refresh}" max="604800" value="${widget.refresh_interval_sec}" required>`,
+                `Mindestens ${kind.min_refresh} Sekunden.`,
+              )
+            : ''
+        }
+        <label class="check"><input type="checkbox" name="enabled"${widget.enabled ? ' checked' : ''}><span>Auf dem Display anzeigen</span></label>
+        <fieldset class="layout" data-live>
+          <legend>Position und Größe</legend>
+          <div class="cols4">
+            ${field('Spalte', '<input name="lay.x" type="number" min="1" step="1" inputmode="numeric">')}
+            ${field('Zeile', '<input name="lay.y" type="number" min="1" step="1" inputmode="numeric">')}
+            ${field('Breite', '<input name="lay.w" type="number" min="1" step="1" inputmode="numeric">')}
+            ${field('Höhe', '<input name="lay.h" type="number" min="1" step="1" inputmode="numeric">')}
+          </div>
+          <small>Wird sofort übernommen.</small>
+        </fieldset>
+        ${kind.polls ? '<div class="status" id="widget-status"></div>' : ''}
+        <p class="dirty-note" id="dirty-note" hidden>Ungespeicherte Änderungen</p>
+        <div class="actions">
+          <button class="btn primary" type="submit">Speichern</button>
+          ${kind.polls ? '<button class="btn" type="button" id="refresh-widget">Jetzt aktualisieren</button>' : ''}
+          <button class="btn danger" type="button" id="delete-widget">Löschen</button>
+        </div>
+      </form>`;
+    renderStatus();
+
+    const form = $('#widget-form');
+    $('#back').addEventListener('click', () => select(null));
+    syncLayoutFields();
+
+    form.querySelector('.layout').addEventListener('change', () => {
+      const read = (name) => Math.round(Number(form.elements[name].value));
+      const wanted = { grid_x: read('lay.x') - 1, grid_y: read('lay.y') - 1, grid_w: read('lay.w'), grid_h: read('lay.h') };
+      queueLayout(widget.id, (current) => {
+        const valid = LAYOUT_KEYS.every((key) => Number.isFinite(wanted[key])) && fits(current, wanted);
+        if (valid && !collides(widget.id, wanted)) return wanted;
+        toast(valid ? 'Dort liegt bereits ein Widget' : 'Das passt nicht in das Raster', true);
+        return null;
+      });
+      // Abgelehnte Eingaben zurücksetzen, sobald die Änderung verarbeitet ist.
+      S.queue.then(() => syncLayoutFields(true));
+    });
+
+    S.save = async () => {
+      if (!form.reportValidity()) return false;
+      const body = {
+        title: form.elements.title.value,
+        config: readConfig(form, schema),
+        enabled: form.elements.enabled.checked,
+      };
+      if (kind.polls) body.refresh_interval_sec = Number(form.elements.refresh.value);
+      const saved = await attempt(() => api('PUT', `/widgets/${widget.id}`, body), 'Widget gespeichert');
+      if (!saved) return false;
+      const index = S.widgets.findIndex((w) => w.id === widget.id);
+      if (index >= 0) S.widgets[index] = saved;
+      renderPanel();
+      return true;
+    };
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      S.save();
+    });
+
+    $('#refresh-widget')?.addEventListener('click', async (event) => {
+      event.target.disabled = true;
+      const status = await attempt(() => api('POST', `/widgets/${widget.id}/refresh`));
+      event.target.disabled = false;
+      if (!status) return;
+      const current = S.widgets.find((w) => w.id === widget.id);
+      if (current) current.status = status;
+      renderStatus();
+    });
+
+    $('#delete-widget').addEventListener('click', async () => {
+      if (!confirm('Dieses Widget löschen?')) return;
+      const done = await attempt(async () => {
+        await api('DELETE', `/widgets/${widget.id}`);
+        return true;
+      }, 'Widget gelöscht');
+      if (!done) return;
+      setDirty(false);
+      select(null);
+    });
+
+    // Ortssuche des Wetter-Widgets
+    const geoInput = form.querySelector('[data-geocode]');
+    if (geoInput) {
+      const results = $('#geocode-results');
+      const search = async () => {
+        const query = geoInput.value.trim();
+        if (query.length < 2) return;
+        results.innerHTML = '<div class="none">Suche …</div>';
+        const places = await attempt(() => api('GET', `/geocode?q=${encodeURIComponent(query)}`));
+        if (!places) return (results.innerHTML = '');
+        if (!places.length) return (results.innerHTML = '<div class="none">Kein Ort gefunden</div>');
+        results.innerHTML = places
+          .map((p, i) => `<button type="button" data-index="${i}">${esc(p.name)} <span class="region">${esc(p.region)}</span></button>`)
+          .join('');
+        results.onclick = (event) => {
+          const button = event.target.closest('[data-index]');
+          if (!button) return;
+          const chosen = places[Number(button.dataset.index)];
+          geoInput.value = chosen.name;
+          form.elements['cfg.latitude'].value = chosen.latitude;
+          form.elements['cfg.longitude'].value = chosen.longitude;
+          results.innerHTML = '';
+          setDirty(true);
+        };
+      };
+      $('#geocode-search').addEventListener('click', search);
+      geoInput.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        search();
+      });
+    }
+  }
+
+  // -------------------------------------------------------- Einstellungen
+
+  const dialog = $('#settings-dialog');
+  const settingsForm = $('#settings-form');
+
+  $('#open-settings').addEventListener('click', () => {
+    const el = settingsForm.elements;
+    el.timezone.value = S.settings.timezone;
+    el.units.value = S.settings.units;
+    el.admin_password.value = '';
+    el.remove_password.checked = false;
+    $('#remove-password-row').hidden = !S.settings.has_password;
+    $('#password-state').textContent = S.settings.has_password
+      ? 'Die Verwaltung ist passwortgeschützt. Ein neues Passwort ersetzt das bisherige.'
+      : 'Ohne Passwort kann jeder im Netzwerk die Verwaltung öffnen. Der Benutzername ist beliebig.';
+    dialog.showModal();
+  });
+
+  $('#settings-cancel').addEventListener('click', () => dialog.close());
+
+  settingsForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const el = settingsForm.elements;
+    const body = { timezone: el.timezone.value.trim(), units: el.units.value };
+    if (el.remove_password.checked) body.admin_password = '';
+    else if (el.admin_password.value) body.admin_password = el.admin_password.value;
+    const saved = await attempt(() => api('PUT', '/settings', body), 'Einstellungen gespeichert');
+    if (!saved) return;
+    S.settings = saved;
+    dialog.close();
+  });
+
+  // ---------------------------------------------------------------- Start
+
+  async function init() {
+    try {
+      [S.meta, S.settings] = await Promise.all([api('GET', '/meta'), api('GET', '/settings')]);
+      await loadDisplays();
+    } catch (error) {
+      panel.innerHTML = `<h2>Verwaltung nicht erreichbar</h2><p class="muted">${esc(error.message)}</p>`;
+      return;
+    }
+    const zones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
+    $('#timezones').innerHTML = ['UTC', ...zones].map((zone) => `<option value="${esc(zone)}">`).join('');
+    renderPalette();
+    const wanted = S.displays.find((d) => d.slug === decodeURIComponent(location.hash.slice(1)));
+    selectDisplay((wanted || S.displays[0])?.id);
+  }
+
+  init();
+})();

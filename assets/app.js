@@ -1,0 +1,598 @@
+// Lumicore – gemeinsamer Display-Code: Widget-Darstellung, Bühne und WebSocket-Client.
+(() => {
+  'use strict';
+
+  const esc = (s) =>
+    String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  const FONTS = {
+    inter: '"Inter", "Roboto", system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif',
+    roboto: '"Roboto", "Inter", system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif',
+    serif: '"Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif',
+    mono: '"JetBrains Mono", "SF Mono", "Cascadia Mono", Consolas, "Liberation Mono", monospace',
+  };
+
+  // ------------------------------------------------------------------ Icons
+
+  const svg = (inner) =>
+    `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+
+  const rays = (cx, cy, r1, r2, n = 8) =>
+    Array.from({ length: n }, (_, i) => {
+      const a = (i * 2 * Math.PI) / n;
+      const p = (r) => `${(cx + Math.cos(a) * r).toFixed(1)} ${(cy + Math.sin(a) * r).toFixed(1)}`;
+      return `<path d="M${p(r1)}L${p(r2)}"/>`;
+    }).join('');
+
+  const CLOUD = '<path class="cloud" d="M18 40h28a9 9 0 0 0 .9-17.95A13 13 0 0 0 21.6 20.6 10 10 0 0 0 18 40z"/>';
+  const MOON = 'M56 34.1A24 24 0 1 1 29.9 8a18.7 18.7 0 0 0 26.1 26.1z';
+  const cloudHigh = `<g transform="translate(0 -7)">${CLOUD}</g>`;
+  const dot = (x, y) => `<circle cx="${x}" cy="${y}" r="1.7" fill="currentColor" stroke="none"/>`;
+
+  const ICONS = {
+    'clear-day': svg(`<circle cx="32" cy="32" r="10"/>${rays(32, 32, 16, 22)}`),
+    'clear-night': svg(`<path d="${MOON}" transform="translate(6 6) scale(.8)"/>`),
+    'partly-day': svg(
+      `<g class="duo"><circle cx="24" cy="20" r="7"/>${rays(24, 20, 11, 15)}</g><g transform="translate(4 6)">${CLOUD}</g>`,
+    ),
+    'partly-night': svg(
+      `<path class="duo" d="${MOON}" transform="translate(6 2) scale(.42)"/><g transform="translate(4 6)">${CLOUD}</g>`,
+    ),
+    cloudy: svg(
+      `<g class="duo" transform="translate(12 -2) scale(.75)">${CLOUD}</g><g transform="translate(-2 8)">${CLOUD}</g>`,
+    ),
+    fog: svg(`${cloudHigh}<path class="duo" d="M14 44h36M20 52h24"/>`),
+    drizzle: svg(`${cloudHigh}<path d="M24 42v3M32 47v3M40 42v3"/>`),
+    rain: svg(`${cloudHigh}<path d="M24 41l-3 9M33 41l-3 9M42 41l-3 9"/>`),
+    sleet: svg(`${cloudHigh}<path d="M24 41l-3 9M42 41l-3 9"/>${dot(32, 47)}`),
+    snow: svg(`${cloudHigh}${dot(22, 43)}${dot(32, 43)}${dot(42, 43)}${dot(27, 51)}${dot(37, 51)}`),
+    thunder: svg(`${cloudHigh}<path d="M34 37l-7 10h8l-4 10"/>`),
+  };
+
+  // --------------------------------------------------------------- Helfer
+
+  function safeTimeZone(tz) {
+    if (!tz) return undefined;
+    try {
+      new Intl.DateTimeFormat('de-DE', { timeZone: tz });
+      return tz;
+    } catch {
+      return undefined;
+    }
+  }
+
+  const partsOf = (fmt, date) => Object.fromEntries(fmt.formatToParts(date).map((p) => [p.type, p.value]));
+
+  /** Tage zwischen zwei Datumsangaben im Format JJJJ-MM-TT. */
+  const dayDiff = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5);
+
+  const round = (n) => (typeof n === 'number' ? Math.round(n) : null);
+
+  // ------------------------------------------------------------ Nachtmodus
+
+  const minutesOfDay = (text) => {
+    const match = /^(\d{2}):(\d{2})$/.exec(text || '');
+    return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+  };
+
+  /** Liegt `now` im Nachtfenster des Themes? Das Fenster darf über Mitternacht reichen. */
+  function isNight(theme, timeZone, now) {
+    const start = minutesOfDay(theme.night_start);
+    const end = minutesOfDay(theme.night_end);
+    if (start === null || end === null || start === end) return false;
+    const fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: safeTimeZone(timeZone),
+      hour: 'numeric',
+      minute: 'numeric',
+      hourCycle: 'h23',
+    });
+    const p = partsOf(fmt, new Date(now));
+    const current = Number(p.hour) * 60 + Number(p.minute);
+    return start < end ? current >= start && current < end : current >= start || current < end;
+  }
+
+  /** Versatz in Pixeln, den der Einbrennschutz der Reihe nach durchläuft. */
+  const PIXEL_SHIFT = [[0, 0], [3, 0], [3, 3], [0, 3], [-3, 3], [-3, 0], [-3, -3], [0, -3], [3, -3]];
+
+  // ------------------------------------------------------------------- Uhr
+
+  function clockView(body, widget, ctx) {
+    const cfg = widget.config || {};
+    const timeZone = safeTimeZone(cfg.timezone || ctx.settings?.timezone);
+    const hour12 = cfg.hour_format === '12';
+    const timeFmt = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: hour12 ? 'h12' : 'h23',
+    });
+    const handFmt = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hour: 'numeric',
+      minute: 'numeric',
+      second: 'numeric',
+      hourCycle: 'h23',
+    });
+    const dateOptions = {
+      long: ['de-DE', { weekday: 'long', day: 'numeric', month: 'long' }],
+      medium: ['de-DE', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }],
+      short: ['de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }],
+      iso: ['sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit' }],
+    }[cfg.date_format];
+    const dateFmt = dateOptions ? new Intl.DateTimeFormat(dateOptions[0], { timeZone, ...dateOptions[1] }) : null;
+    const preset = ['analog', 'typographic'].includes(cfg.preset) ? cfg.preset : 'digital';
+    const seconds = cfg.show_seconds !== false;
+
+    const root = document.createElement('div');
+    root.className = `clock clock-${preset}`;
+    if (preset === 'analog') {
+      const ticks = Array.from({ length: 60 }, (_, i) => {
+        const major = i % 5 === 0;
+        return `<line class="${major ? 'tick major' : 'tick'}" x1="100" y1="${major ? 12 : 14}" x2="100" y2="${major ? 24 : 18}" transform="rotate(${i * 6} 100 100)"/>`;
+      }).join('');
+      root.innerHTML = `
+        <svg class="dial" viewBox="0 0 200 200" aria-hidden="true">
+          ${ticks}
+          <line class="hand hour" x1="100" y1="108" x2="100" y2="52"/>
+          <line class="hand minute" x1="100" y1="112" x2="100" y2="28"/>
+          ${seconds ? '<line class="hand second" x1="100" y1="118" x2="100" y2="22"/>' : ''}
+          <circle class="hub" cx="100" cy="100" r="4"/>
+        </svg>
+        <div class="date"></div>`;
+    } else if (preset === 'typographic') {
+      root.innerHTML = `<div class="time"><span class="hh"></span><span class="mm"></span></div><div class="date"></div>`;
+    } else {
+      root.innerHTML = `<div class="time"><span class="hm"></span><span class="sec"></span><span class="ampm"></span></div><div class="date"></div>`;
+    }
+    body.append(root);
+    const q = (sel) => root.querySelector(sel);
+    const dateEl = q('.date');
+    if (!dateFmt) dateEl.remove();
+
+    let last = '';
+    const tick = (now) => {
+      const date = new Date(now);
+      const p = partsOf(timeFmt, date);
+      const key = `${p.hour}:${p.minute}:${seconds || preset === 'analog' ? p.second : ''}`;
+      if (key === last) return;
+      last = key;
+      const hour = hour12 ? p.hour : p.hour.padStart(2, '0');
+      if (preset === 'analog') {
+        const h = partsOf(handFmt, date);
+        const s = Number(h.second);
+        const m = Number(h.minute) + s / 60;
+        const hr = (Number(h.hour) % 12) + m / 60;
+        q('.hour').setAttribute('transform', `rotate(${hr * 30} 100 100)`);
+        q('.minute').setAttribute('transform', `rotate(${m * 6} 100 100)`);
+        q('.second')?.setAttribute('transform', `rotate(${s * 6} 100 100)`);
+      } else if (preset === 'typographic') {
+        q('.hh').textContent = hour;
+        q('.mm').textContent = p.minute;
+      } else {
+        q('.hm').textContent = `${hour}:${p.minute}`;
+        q('.sec').textContent = seconds ? p.second : '';
+        q('.ampm').textContent = hour12 ? p.dayPeriod || '' : '';
+      }
+      if (dateFmt) dateEl.textContent = dateFmt.format(date);
+    };
+    tick(Date.now());
+    return { tick };
+  }
+
+  // ---------------------------------------------------------------- Wetter
+
+  function weatherView(body, widget) {
+    const cfg = widget.config || {};
+    const root = document.createElement('div');
+    root.className = 'wx';
+    body.append(root);
+    const weekday = new Intl.DateTimeFormat('de-DE', { weekday: 'short', timeZone: 'UTC' });
+
+    const update = (p) => {
+      const c = p.current || {};
+      const meta = [];
+      if (cfg.show_feels_like !== false && round(c.apparent) !== null) meta.push(`Gefühlt ${round(c.apparent)}°`);
+      if (cfg.show_details !== false) {
+        if (round(c.humidity) !== null) meta.push(`${round(c.humidity)} %`);
+        if (round(c.wind) !== null) meta.push(`${round(c.wind)} ${esc(p.wind_unit)}`);
+      }
+      const days = (p.daily || [])
+        .map((d, i) => {
+          const label = i === 0 ? 'Heute' : weekday.format(new Date(`${d.date}T12:00:00Z`)).replace('.', '');
+          return `<div class="wx-day">
+              <span class="d">${esc(label)}</span>
+              ${ICONS[d.icon] || ICONS.cloudy}
+              <span class="hi">${round(d.max) ?? '–'}°</span>
+              <span class="lo">${round(d.min) ?? '–'}°</span>
+            </div>`;
+        })
+        .join('');
+      root.innerHTML = `
+        <div class="wx-now">
+          <div class="wx-icon">${ICONS[c.icon] || ICONS.cloudy}</div>
+          <div class="wx-temp">${round(c.temperature) ?? '–'}<span class="deg">${esc(p.unit || '°')}</span></div>
+          <div class="wx-meta">
+            <div class="wx-loc">${esc(p.location)}</div>
+            <div class="wx-desc">${esc(c.description)}</div>
+            ${meta.length ? `<div class="wx-feels">${meta.join(' · ')}</div>` : ''}
+          </div>
+        </div>
+        ${days ? `<div class="wx-days">${days}</div>` : ''}`;
+    };
+    return { update };
+  }
+
+  // -------------------------------------------------------------- Kalender
+
+  function calendarView(body, widget, ctx) {
+    const cfg = widget.config || {};
+    const timeZone = safeTimeZone(ctx.settings?.timezone);
+    const dayKeyFmt = new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    const timeFmt = new Intl.DateTimeFormat('de-DE', { timeZone, hour: '2-digit', minute: '2-digit' });
+    const weekdayFmt = new Intl.DateTimeFormat('de-DE', { timeZone, weekday: 'long' });
+    const dateFmt = new Intl.DateTimeFormat('de-DE', { timeZone, weekday: 'short', day: 'numeric', month: 'short' });
+    const plainDateFmt = new Intl.DateTimeFormat('de-DE', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+    const plainDate = (s) => plainDateFmt.format(new Date(`${s}T12:00:00Z`));
+
+    const root = document.createElement('div');
+    root.className = 'cal';
+    body.append(root);
+    let events = [];
+    let lastMinute = -1;
+
+    const when = (ev, now, today) => {
+      if (ev.all_day) {
+        const untilStart = dayDiff(today, ev.start_date);
+        const untilEnd = dayDiff(today, ev.end_date);
+        if (untilStart <= 0) return untilEnd > 0 ? `Heute · bis ${plainDate(ev.end_date)}` : 'Heute · ganztägig';
+        if (untilStart === 1) return 'Morgen · ganztägig';
+        return `${plainDate(ev.start_date)} · ganztägig`;
+      }
+      const start = new Date(ev.start);
+      const end = new Date(ev.end);
+      const time = timeFmt.format(start);
+      if (start <= now) return end > now ? `Jetzt · bis ${timeFmt.format(end)}` : 'Jetzt';
+      const minutes = Math.round((start - now) / 60000);
+      if (minutes < 60) return `In ${Math.max(minutes, 1)} Min. · ${time}`;
+      const days = dayDiff(today, dayKeyFmt.format(start));
+      if (days === 0) return minutes < 360 ? `In ${Math.round(minutes / 60)} Std. · ${time}` : `Heute · ${time}`;
+      if (days === 1) return `Morgen · ${time}`;
+      if (days < 7) return `${weekdayFmt.format(start)} · ${time}`;
+      return `${dateFmt.format(start)} · ${time}`;
+    };
+
+    const render = () => {
+      const now = new Date();
+      const today = dayKeyFmt.format(now);
+      const visible = events.filter((ev) => {
+        if (ev.all_day) return dayDiff(today, ev.end_date) >= 0;
+        const start = new Date(ev.start);
+        const end = new Date(ev.end);
+        return end > start ? end > now : now - start < 60000;
+      });
+      if (!visible.length) {
+        root.innerHTML = '<div class="cal-empty">Keine anstehenden Termine</div>';
+        return;
+      }
+      root.innerHTML = visible
+        .map((ev) => {
+          const place = cfg.show_location !== false && ev.location ? `<div class="cal-loc">${esc(ev.location)}</div>` : '';
+          return `<div class="cal-item" style="--c:${esc(ev.color)}">
+              <span class="cal-dot"></span>
+              <div class="cal-text">
+                <div class="cal-title">${esc(ev.title)}</div>
+                <div class="cal-when">${esc(when(ev, now, today))}</div>
+                ${place}
+              </div>
+            </div>`;
+        })
+        .join('');
+    };
+
+    return {
+      update(p) {
+        events = Array.isArray(p.events) ? p.events : [];
+        render();
+      },
+      tick(now) {
+        const minute = Math.floor(now / 60000);
+        if (minute !== lastMinute) {
+          lastMinute = minute;
+          render();
+        }
+      },
+    };
+  }
+
+  // ------------------------------------------------------------- REST/JSON
+
+  function restView(body, widget) {
+    const cfg = widget.config || {};
+    const root = document.createElement('div');
+    root.className = 'rest';
+    body.append(root);
+    const decimals = Number.isInteger(cfg.decimals) ? cfg.decimals : 1;
+    const numberFmt = new Intl.NumberFormat('de-DE', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+
+    return {
+      update(p) {
+        const value = typeof p.number === 'number' ? numberFmt.format(p.number) : p.text;
+        root.classList.toggle('is-alert', !!p.alert);
+        root.style.setProperty('--alert', cfg.alert_color || '#f87171');
+        root.classList.toggle('is-text', typeof p.number !== 'number');
+        root.innerHTML = `
+          ${cfg.label ? `<div class="rest-label">${esc(cfg.label)}</div>` : ''}
+          <div class="rest-value">${esc(value)}${cfg.unit ? `<span class="rest-unit">${esc(cfg.unit)}</span>` : ''}</div>`;
+      },
+    };
+  }
+
+  function unknownView(body, widget) {
+    body.innerHTML = `<div class="w-note">Unbekannter Widget-Typ „${esc(widget.widget_type)}“</div>`;
+    return {};
+  }
+
+  const VIEWS = { clock: clockView, weather: weatherView, calendar: calendarView, rest_json: restView };
+
+  // ----------------------------------------------------------------- Bühne
+
+  /** Setzt ein Element auf seine Rasterposition. */
+  function place(el, rect) {
+    el.style.gridColumn = `${rect.grid_x + 1} / span ${rect.grid_w}`;
+    el.style.gridRow = `${rect.grid_y + 1} / span ${rect.grid_h}`;
+  }
+
+  class Stage {
+    /**
+     * @param {HTMLElement} el
+     * @param {{editor?: boolean, onWidget?: (el: HTMLElement, id: number) => void}} opts
+     */
+    constructor(el, opts = {}) {
+      this.el = el;
+      this.opts = opts;
+      this.items = new Map();
+      this.data = {};
+      this.state = null;
+
+      el.classList.add('stage');
+      el.classList.toggle('editor', !!opts.editor);
+      this.grid = document.createElement('div');
+      this.grid.className = 'grid';
+      this.overlay = document.createElement('div');
+      this.overlay.className = 'setup';
+      this.overlay.hidden = true;
+      // Schwarze Ebene über allem; ihre Deckkraft dunkelt das Display nachts ab.
+      this.night = document.createElement('div');
+      this.night.className = 'night';
+      el.append(this.grid, this.overlay, this.night);
+      this.minute = Math.floor(Date.now() / 60000);
+      this.shiftStep = 0;
+
+      this.measure();
+      new ResizeObserver(() => this.measure()).observe(el);
+      setInterval(() => {
+        const now = Date.now();
+        for (const item of this.items.values()) item.view.tick?.(now);
+        const minute = Math.floor(now / 60000);
+        if (minute !== this.minute) {
+          this.minute = minute;
+          this.updateNight(now);
+          this.shiftPixels(true);
+        }
+      }, 1000);
+    }
+
+    /** Dunkelt das Display ab, wenn die aktuelle Uhrzeit im Nachtfenster liegt. */
+    updateNight(now = Date.now()) {
+      const theme = this.state?.display.theme;
+      let darkness = 0;
+      const active = theme && !this.opts.editor && ['dim', 'black'].includes(theme.night_mode);
+      if (active && isNight(theme, this.state.settings?.timezone, now)) {
+        const brightness = Math.min(Math.max(Number(theme.night_brightness) || 0.3, 0.05), 1);
+        darkness = theme.night_mode === 'black' ? 1 : 1 - brightness;
+      }
+      this.night.style.opacity = darkness;
+      this.el.classList.toggle('is-night', darkness > 0);
+    }
+
+    /** Einbrennschutz: versetzt den Inhalt um wenige Pixel; `advance` geht einen Schritt weiter. */
+    shiftPixels(advance) {
+      const enabled = !this.opts.editor && this.state?.display.theme.pixel_shift;
+      if (!enabled) {
+        this.shiftStep = 0;
+        this.grid.style.transform = '';
+        return;
+      }
+      if (advance) this.shiftStep = (this.shiftStep + 1) % PIXEL_SHIFT.length;
+      const [x, y] = PIXEL_SHIFT[this.shiftStep];
+      this.grid.style.transform = `translate(${x}px, ${y}px)`;
+    }
+
+    /** Eine „Einheit“ ist ein Hundertstel der Bühnenbreite; alle Größen leiten sich davon ab. */
+    measure() {
+      this.el.style.setProperty('--unit', `${this.el.clientWidth / 100}px`);
+    }
+
+    clear() {
+      for (const item of this.items.values()) item.el.remove();
+      this.items.clear();
+    }
+
+    apply(state) {
+      this.state = state;
+      this.data = state.data || {};
+      const theme = state.display.theme;
+      const style = this.el.style;
+      style.setProperty('--bg', theme.background);
+      style.setProperty('--fg', theme.text_color);
+      style.setProperty('--accent', theme.accent);
+      style.setProperty('--font', FONTS[theme.font_family] || FONTS.inter);
+      style.setProperty('--scale', theme.scale);
+      style.setProperty('--cols', state.display.grid_cols);
+      style.setProperty('--rows', theme.grid_rows);
+      this.updateNight();
+      this.shiftPixels(false);
+
+      const ctx = { settings: state.settings || {} };
+      const widgets = state.widgets.filter((w) => this.opts.editor || w.enabled);
+      const seen = new Set();
+
+      for (const widget of widgets) {
+        seen.add(widget.id);
+        let item = this.items.get(widget.id);
+        if (!item) {
+          const el = document.createElement('section');
+          el.innerHTML = '<header class="w-title"></header><div class="w-body"></div><div class="w-note" hidden></div>';
+          item = { el, title: el.children[0], body: el.children[1], note: el.children[2], view: {}, signature: '' };
+          this.items.set(widget.id, item);
+          this.grid.append(el);
+          this.opts.onWidget?.(el, widget.id);
+        }
+        // Die Ansicht wird nur neu aufgebaut, wenn sich etwas Sichtbares geändert hat.
+        const signature = JSON.stringify([widget.widget_type, widget.title, widget.config, ctx.settings]);
+        if (signature !== item.signature) {
+          item.signature = signature;
+          item.el.className = `widget w-${widget.widget_type}`;
+          item.title.textContent = widget.title;
+          item.title.hidden = !widget.title;
+          item.body.innerHTML = '';
+          item.view = (VIEWS[widget.widget_type] || unknownView)(item.body, widget, ctx);
+        }
+        item.widget = widget;
+        item.el.classList.toggle('is-disabled', !widget.enabled);
+        place(item.el, widget);
+        this.renderData(item);
+      }
+
+      for (const [id, item] of this.items) {
+        if (!seen.has(id)) {
+          item.el.remove();
+          this.items.delete(id);
+        }
+      }
+
+      const empty = !this.opts.editor && widgets.length === 0;
+      if (empty) this.showSetup('Dieses Display ist noch leer', state.setup);
+      else this.overlay.hidden = true;
+    }
+
+    setData(widgetId, entry) {
+      this.data[widgetId] = entry;
+      const item = this.items.get(widgetId);
+      if (item) this.renderData(item);
+    }
+
+    renderData(item) {
+      if (!item.widget.polls) return;
+      const entry = this.data[item.widget.id] || {};
+      const hasData = entry.payload !== null && entry.payload !== undefined;
+      item.body.hidden = !hasData;
+      item.note.hidden = hasData;
+      item.el.classList.toggle('is-stale', hasData && !!entry.last_error);
+      if (hasData) {
+        item.view.update?.(entry.payload);
+      } else {
+        item.note.textContent = entry.last_error || 'Daten werden geladen …';
+        item.note.classList.toggle('is-error', !!entry.last_error);
+      }
+    }
+
+    showSetup(headline, setup = {}) {
+      this.overlay.hidden = false;
+      // Der QR-Code stammt vom eigenen Server und wird dort als SVG erzeugt.
+      this.overlay.innerHTML = `
+        <div class="setup-card">
+          <div class="setup-brand">Lumi<span>core</span></div>
+          <div class="setup-headline">${esc(headline)}</div>
+          <div class="setup-qr">${setup.qr_svg || ''}</div>
+          <div class="setup-hint">Code scannen oder im Browser öffnen, um das Display einzurichten</div>
+          <div class="setup-url">${esc(setup.admin_url)}</div>
+        </div>`;
+    }
+  }
+
+  // ------------------------------------------------------------- WebSocket
+
+  /** Hält die Verbindung zu einem Display-Kanal offen und verbindet sich bei Abbruch neu. */
+  function connect(slug, onMessage, onStatus) {
+    let socket;
+    let timer;
+    let closed = false;
+    let delay = 1000;
+
+    const open = () => {
+      const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+      socket = new WebSocket(`${scheme}://${location.host}/ws/display/${encodeURIComponent(slug)}`);
+      socket.onopen = () => {
+        delay = 1000;
+        onStatus?.(true);
+      };
+      socket.onmessage = (event) => {
+        let message;
+        try {
+          message = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        onMessage(message);
+      };
+      socket.onerror = () => socket.close();
+      socket.onclose = () => {
+        onStatus?.(false);
+        if (closed) return;
+        timer = setTimeout(open, delay);
+        delay = Math.min(delay * 1.7, 10000);
+      };
+    };
+    open();
+
+    return {
+      close() {
+        closed = true;
+        clearTimeout(timer);
+        socket.close();
+      },
+    };
+  }
+
+  function startDisplay(el, offlineEl) {
+    const match = location.pathname.match(/^\/display\/([^/]+)/);
+    const slug = match ? decodeURIComponent(match[1]) : 'default';
+    const stage = new Stage(el);
+    let bootId = null;
+    let offlineTimer;
+
+    connect(
+      slug,
+      (msg) => {
+        switch (msg.type) {
+          case 'state':
+            // Nach einem Server-Neustart (z. B. Update) die Seite samt Assets neu laden.
+            if (bootId && bootId !== msg.boot_id) return location.reload();
+            bootId = msg.boot_id;
+            stage.apply(msg);
+            break;
+          case 'data':
+            stage.setData(msg.widget_id, msg.entry);
+            break;
+          case 'reload':
+            location.reload();
+            break;
+          case 'missing':
+          case 'gone':
+            stage.clear();
+            stage.showSetup(`Das Display „${slug}“ gibt es nicht`, msg.setup);
+            break;
+        }
+      },
+      (online) => {
+        clearTimeout(offlineTimer);
+        if (online) offlineEl.hidden = true;
+        else offlineTimer = setTimeout(() => (offlineEl.hidden = false), 8000);
+      },
+    );
+  }
+
+  window.Lumicore = { Stage, connect, startDisplay, place, esc };
+})();

@@ -1,0 +1,406 @@
+pub mod calendar;
+pub mod rest_json;
+pub mod weather;
+
+use anyhow::{bail, Result};
+use serde_json::{json, Map, Value};
+
+use crate::models::is_hex_color;
+
+/// Alles, was ein Widget für einen Datenabruf braucht.
+pub struct FetchCtx {
+    pub http: reqwest::Client,
+    /// Globale Zeitzone, in der Termine ohne eigene Zeitzone interpretiert werden.
+    pub tz: chrono_tz::Tz,
+}
+
+pub struct WidgetKind {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub default_w: i64,
+    pub default_h: i64,
+    pub min_w: i64,
+    pub min_h: i64,
+    pub default_refresh: i64,
+    pub min_refresh: i64,
+    /// `true`, wenn das Backend für diesen Typ regelmäßig Daten abruft.
+    pub polls: bool,
+}
+
+pub const KINDS: &[WidgetKind] = &[
+    WidgetKind {
+        key: "clock",
+        name: "Uhr",
+        description: "Uhrzeit und Datum, optional in einer anderen Zeitzone",
+        default_w: 5,
+        default_h: 3,
+        min_w: 2,
+        min_h: 1,
+        default_refresh: 60,
+        min_refresh: 60,
+        polls: false,
+    },
+    WidgetKind {
+        key: "weather",
+        name: "Wetter",
+        description: "Aktuelles Wetter und Vorhersage von Open-Meteo",
+        default_w: 5,
+        default_h: 3,
+        min_w: 2,
+        min_h: 1,
+        default_refresh: 900,
+        min_refresh: 300,
+        polls: true,
+    },
+    WidgetKind {
+        key: "calendar",
+        name: "Kalender",
+        description: "Nächste Termine aus iCal-Kalendern",
+        default_w: 4,
+        default_h: 4,
+        min_w: 2,
+        min_h: 1,
+        default_refresh: 600,
+        min_refresh: 60,
+        polls: true,
+    },
+    WidgetKind {
+        key: "rest_json",
+        name: "REST / JSON",
+        description: "Ein Wert aus einer beliebigen JSON-API, z. B. Home Assistant",
+        default_w: 3,
+        default_h: 2,
+        min_w: 1,
+        min_h: 1,
+        default_refresh: 60,
+        min_refresh: 5,
+        polls: true,
+    },
+];
+
+pub fn kind(key: &str) -> Option<&'static WidgetKind> {
+    KINDS.iter().find(|k| k.key == key)
+}
+
+/// JSON-Schema der Konfigurationsfelder eines Widget-Typs. Das Admin-UI baut daraus
+/// das Formular. Erweiterungen: `x-order` (Reihenfolge), `x-enum-labels`,
+/// `x-widget` (Eingabeelement) und `x-secret` (wird nie an Displays gesendet).
+pub fn schema(key: &str) -> Value {
+    match key {
+        "clock" => json!({
+            "type": "object",
+            "x-order": ["preset", "hour_format", "show_seconds", "date_format", "timezone"],
+            "properties": {
+                "preset": {
+                    "type": "string", "title": "Design", "default": "digital",
+                    "enum": ["digital", "analog", "typographic"],
+                    "x-enum-labels": ["Minimal Digital", "Analog", "Typografisch"]
+                },
+                "hour_format": {
+                    "type": "string", "title": "Zeitformat", "default": "24",
+                    "enum": ["24", "12"],
+                    "x-enum-labels": ["24 Stunden", "12 Stunden (AM/PM)"]
+                },
+                "show_seconds": { "type": "boolean", "title": "Sekunden anzeigen", "default": true },
+                "date_format": {
+                    "type": "string", "title": "Datumsformat", "default": "long",
+                    "enum": ["long", "medium", "short", "iso", "none"],
+                    "x-enum-labels": ["Dienstag, 1. Dezember", "Di., 1. Dez. 2026", "01.12.2026", "2026-12-01", "Kein Datum"]
+                },
+                "timezone": {
+                    "type": "string", "title": "Zeitzone", "default": "", "x-widget": "timezone",
+                    "description": "IANA-Name, z. B. America/New_York. Leer = globale Zeitzone."
+                }
+            }
+        }),
+        "weather" => json!({
+            "type": "object",
+            "x-order": ["location", "latitude", "longitude", "units", "show_feels_like", "show_details", "forecast_days"],
+            "properties": {
+                "location": {
+                    "type": "string", "title": "Ort", "default": "Berlin", "x-widget": "geocode",
+                    "description": "Ort suchen und einen Treffer wählen; die Koordinaten werden übernommen."
+                },
+                "latitude": { "type": "number", "title": "Breitengrad", "default": 52.52, "minimum": -90, "maximum": 90 },
+                "longitude": { "type": "number", "title": "Längengrad", "default": 13.405, "minimum": -180, "maximum": 180 },
+                "units": {
+                    "type": "string", "title": "Einheiten", "default": "celsius",
+                    "enum": ["celsius", "fahrenheit"],
+                    "x-enum-labels": ["°C, km/h", "°F, mph"]
+                },
+                "show_feels_like": { "type": "boolean", "title": "Gefühlte Temperatur anzeigen", "default": true },
+                "show_details": { "type": "boolean", "title": "Luftfeuchte und Wind anzeigen", "default": true },
+                "forecast_days": {
+                    "type": "integer", "title": "Vorhersage (Tage)", "default": 4, "minimum": 0, "maximum": 7,
+                    "description": "0 blendet die Vorhersage aus."
+                }
+            }
+        }),
+        "calendar" => json!({
+            "type": "object",
+            "x-order": ["urls", "max_events", "days_ahead", "show_location"],
+            "properties": {
+                "urls": {
+                    "type": "string", "title": "iCal-Adressen", "default": "",
+                    "x-widget": "textarea", "x-secret": true,
+                    "description": "Eine .ics-Adresse pro Zeile (Google, iCloud, Nextcloud, Exchange). Jeder Kalender bekommt eine eigene Farbe."
+                },
+                "max_events": { "type": "integer", "title": "Anzahl Termine", "default": 8, "minimum": 1, "maximum": 30 },
+                "days_ahead": { "type": "integer", "title": "Zeitraum (Tage)", "default": 30, "minimum": 1, "maximum": 365 },
+                "show_location": { "type": "boolean", "title": "Ort anzeigen", "default": true }
+            }
+        }),
+        "rest_json" => json!({
+            "type": "object",
+            "x-order": ["url", "headers", "json_path", "label", "unit", "decimals", "threshold", "threshold_mode", "alert_color"],
+            "properties": {
+                "url": {
+                    "type": "string", "title": "URL", "default": "", "x-secret": true,
+                    "description": "Wird per GET vom Server abgerufen, z. B. http://homeassistant.local:8123/api/states/sensor.strom"
+                },
+                "headers": {
+                    "type": "string", "title": "Header", "default": "",
+                    "x-widget": "textarea", "x-secret": true,
+                    "description": "Ein Header pro Zeile, z. B. Authorization: Bearer …"
+                },
+                "json_path": {
+                    "type": "string", "title": "JSON-Pfad", "default": "",
+                    "description": "z. B. state oder data.sensors[0].temperature. Leer = gesamte Antwort."
+                },
+                "label": { "type": "string", "title": "Beschriftung", "default": "" },
+                "unit": { "type": "string", "title": "Einheit", "default": "", "description": "z. B. W, °C, %" },
+                "decimals": { "type": "integer", "title": "Nachkommastellen", "default": 1, "minimum": 0, "maximum": 6 },
+                "threshold": {
+                    "type": "string", "title": "Schwellenwert", "default": "",
+                    "description": "Optional. Der Wert wird hervorgehoben, sobald er die Schwelle über- oder unterschreitet."
+                },
+                "threshold_mode": {
+                    "type": "string", "title": "Hervorheben, wenn", "default": "above",
+                    "enum": ["above", "below"],
+                    "x-enum-labels": ["Wert über der Schwelle", "Wert unter der Schwelle"]
+                },
+                "alert_color": { "type": "string", "title": "Hervorhebungsfarbe", "default": "#f87171", "x-widget": "color" }
+            }
+        }),
+        _ => json!({ "type": "object", "x-order": [], "properties": {} }),
+    }
+}
+
+/// Beschreibung aller Widget-Typen für das Admin-UI.
+pub fn describe() -> Value {
+    KINDS
+        .iter()
+        .map(|k| {
+            json!({
+                "type": k.key,
+                "name": k.name,
+                "description": k.description,
+                "default_w": k.default_w,
+                "default_h": k.default_h,
+                "min_w": k.min_w,
+                "min_h": k.min_h,
+                "default_refresh": k.default_refresh,
+                "min_refresh": k.min_refresh,
+                "polls": k.polls,
+                "schema": schema(k.key),
+            })
+        })
+        .collect()
+}
+
+/// Bringt eine Konfiguration in die vom Schema vorgegebene Form: fehlende Felder
+/// erhalten ihren Standardwert, Typen werden angeglichen, unbekannte Felder entfallen.
+pub fn normalize_config(key: &str, input: &Value) -> Result<Value, String> {
+    let schema = schema(key);
+    let empty = Map::new();
+    let props = schema["properties"].as_object().unwrap_or(&empty);
+    let mut out = Map::new();
+
+    for (name, spec) in props {
+        let title = spec["title"].as_str().unwrap_or(name);
+        let default = spec.get("default").cloned().unwrap_or(Value::Null);
+        let raw = match input.get(name) {
+            Some(Value::Null) | None => default.clone(),
+            Some(value) => value.clone(),
+        };
+        let value = match spec["type"].as_str().unwrap_or("string") {
+            "boolean" => Value::Bool(match &raw {
+                Value::Bool(b) => *b,
+                Value::String(s) => s == "true",
+                _ => default.as_bool().unwrap_or(false),
+            }),
+            kind @ ("integer" | "number") => {
+                let parsed = match &raw {
+                    Value::Number(n) => n.as_f64(),
+                    Value::String(s) => s.trim().replace(',', ".").parse::<f64>().ok(),
+                    _ => None,
+                };
+                let mut number = parsed
+                    .filter(|n| n.is_finite())
+                    .ok_or_else(|| format!("„{title}“ muss eine Zahl sein"))?;
+                if let Some(min) = spec["minimum"].as_f64() {
+                    number = number.max(min);
+                }
+                if let Some(max) = spec["maximum"].as_f64() {
+                    number = number.min(max);
+                }
+                if kind == "integer" {
+                    json!(number.round() as i64)
+                } else {
+                    json!(number)
+                }
+            }
+            _ => {
+                let text = match raw {
+                    Value::String(s) => s,
+                    Value::Null => String::new(),
+                    other => other.to_string(),
+                };
+                let text = text.trim().to_string();
+                if text.len() > 8000 {
+                    return Err(format!("„{title}“ ist zu lang"));
+                }
+                if let Some(options) = spec["enum"].as_array() {
+                    if !options.iter().any(|o| o.as_str() == Some(text.as_str())) {
+                        return Err(format!("Ungültiger Wert für „{title}“"));
+                    }
+                }
+                Value::String(text)
+            }
+        };
+        out.insert(name.clone(), value);
+    }
+
+    let out = Value::Object(out);
+    validate(key, &out)?;
+    Ok(out)
+}
+
+fn validate(key: &str, cfg: &Value) -> Result<(), String> {
+    let text = |name: &str| cfg[name].as_str().unwrap_or("");
+    match key {
+        "clock" => {
+            let tz = text("timezone");
+            if !tz.is_empty() && tz.parse::<chrono_tz::Tz>().is_err() {
+                return Err(format!("Unbekannte Zeitzone „{tz}“"));
+            }
+        }
+        "calendar" => {
+            for url in calendar::parse_urls(text("urls")) {
+                if !["http://", "https://", "webcal://"].iter().any(|p| url.starts_with(p)) {
+                    return Err(format!("Keine gültige Kalender-Adresse: {url}"));
+                }
+            }
+        }
+        "rest_json" => {
+            let url = text("url");
+            if !url.is_empty() && !url.starts_with("http://") && !url.starts_with("https://") {
+                return Err("Die URL muss mit http:// oder https:// beginnen".into());
+            }
+            let threshold = text("threshold");
+            if !threshold.is_empty() && threshold.replace(',', ".").parse::<f64>().is_err() {
+                return Err("Der Schwellenwert muss eine Zahl sein".into());
+            }
+            if !is_hex_color(text("alert_color")) {
+                return Err("Die Hervorhebungsfarbe muss ein Hex-Farbwert sein".into());
+            }
+            rest_json::parse_headers(text("headers"))?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Konfiguration ohne geheime Felder, so wie sie an Displays gesendet werden darf.
+pub fn public_config(key: &str, cfg: &Value) -> Value {
+    let schema = schema(key);
+    let mut out = cfg.as_object().cloned().unwrap_or_default();
+    if let Some(props) = schema["properties"].as_object() {
+        for (name, spec) in props {
+            if spec["x-secret"].as_bool() == Some(true) {
+                out.remove(name);
+            }
+        }
+    }
+    Value::Object(out)
+}
+
+/// Ruft die Datenquelle eines Widgets ab und liefert normalisiertes JSON.
+pub async fn fetch(ctx: &FetchCtx, widget_type: &str, cfg: &Value) -> Result<Value> {
+    match widget_type {
+        "weather" => weather::fetch(ctx, cfg).await,
+        "calendar" => calendar::fetch(ctx, cfg).await,
+        "rest_json" => rest_json::fetch(ctx, cfg).await,
+        other => bail!("Der Widget-Typ „{other}“ hat keine Datenquelle"),
+    }
+}
+
+/// Führt eine Anfrage aus und liest höchstens `max_bytes` der Antwort.
+/// Fehlermeldungen enthalten bewusst keine URL, da diese Zugangstoken tragen kann.
+pub async fn read_limited(request: reqwest::RequestBuilder, max_bytes: usize) -> Result<Vec<u8>> {
+    let mut response = request
+        .send()
+        .await
+        .map_err(|e| describe_http_error(e.without_url()))?
+        .error_for_status()
+        .map_err(|e| describe_http_error(e.without_url()))?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| describe_http_error(e.without_url()))?
+    {
+        if body.len() + chunk.len() > max_bytes {
+            bail!("Antwort ist größer als {} MB", max_bytes / (1024 * 1024));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+fn describe_http_error(e: reqwest::Error) -> anyhow::Error {
+    if let Some(status) = e.status() {
+        anyhow::anyhow!("Server antwortet mit HTTP {}", status.as_u16())
+    } else if e.is_timeout() {
+        anyhow::anyhow!("Zeitüberschreitung bei der Verbindung")
+    } else if e.is_connect() {
+        anyhow::anyhow!("Server nicht erreichbar")
+    } else {
+        anyhow::anyhow!("Abruf fehlgeschlagen: {e}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_fill_missing_fields() {
+        let cfg = normalize_config("weather", &json!({ "location": " Hamburg ", "latitude": "53,55" })).unwrap();
+        assert_eq!(cfg["location"], "Hamburg");
+        assert_eq!(cfg["latitude"], 53.55);
+        assert_eq!(cfg["forecast_days"], 4);
+        assert_eq!(cfg["units"], "celsius");
+    }
+
+    #[test]
+    fn invalid_values_are_rejected() {
+        assert!(normalize_config("clock", &json!({ "preset": "neon" })).is_err());
+        assert!(normalize_config("clock", &json!({ "timezone": "Mars/Olympus" })).is_err());
+        assert!(normalize_config("rest_json", &json!({ "url": "ftp://example.org" })).is_err());
+    }
+
+    #[test]
+    fn secrets_are_stripped_for_displays() {
+        let cfg = normalize_config(
+            "rest_json",
+            &json!({ "url": "http://ha.local/api", "headers": "Authorization: Bearer abc", "label": "Strom" }),
+        )
+        .unwrap();
+        let public = public_config("rest_json", &cfg);
+        assert!(public.get("url").is_none());
+        assert!(public.get("headers").is_none());
+        assert_eq!(public["label"], "Strom");
+    }
+}

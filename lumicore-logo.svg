@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" width="800" height="450" fill="none">
+  
+  <rect x="330" y="75" width="140" height="140" rx="22" stroke="#D8DDE3" stroke-width="4" />
+  
+  
+  <rect x="340" y="85" width="120" height="120" rx="15" stroke="#8C959F" stroke-width="2.5" />
+  
+  
+  <rect x="394" y="139" width="12" height="12" rx="2.5" fill="#3B82F6" />
+
+  
+  <text x="400" y="315" text-anchor="middle" font-family="&#39;Inter&#39;, &#39;Roboto&#39;, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="68" font-weight="400" letter-spacing="4">
+    <tspan fill="#FFFFFF">LUMI</tspan><tspan fill="#8C959F">CORE</tspan>
+  </text>
+</svg>

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Lumicore – Verwaltung</title>
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body class="admin">
+  <header class="topbar">
+    <div class="brand">Lumi<span>core</span></div>
+    <nav id="tabs" class="tabs" aria-label="Displays"></nav>
+    <button id="add-display" class="btn ghost" type="button">+ Display</button>
+    <span class="spacer"></span>
+    <a id="open-display" class="btn ghost" target="_blank" rel="noopener">Display öffnen</a>
+    <button id="open-settings" class="btn ghost" type="button">Einstellungen</button>
+  </header>
+
+  <main class="workspace">
+    <section class="canvas-col">
+      <div id="palette" class="palette" aria-label="Widget hinzufügen"></div>
+      <div class="canvas-wrap">
+        <div id="stage"></div>
+      </div>
+      <p class="hint" id="editor-hint">Widgets ziehen, um sie zu verschieben. Die Ecke unten rechts ändert die Größe. Antippen öffnet die Einstellungen. Mit der Tastatur: Tab wählt ein Widget, Pfeiltasten verschieben es, Umschalt + Pfeiltasten ändern die Größe, Enter öffnet die Einstellungen.</p>
+      <div id="live" class="sr-only" aria-live="polite"></div>
+    </section>
+    <aside id="panel" class="panel"></aside>
+  </main>
+
+  <dialog id="settings-dialog" class="dialog">
+    <form id="settings-form" method="dialog">
+      <h2>Einstellungen</h2>
+      <label class="field">
+        <span>Zeitzone</span>
+        <input name="timezone" list="timezones" autocomplete="off" required>
+        <datalist id="timezones"></datalist>
+        <small>Gilt für Uhren ohne eigene Zeitzone und für ganztägige Termine.</small>
+      </label>
+      <label class="field">
+        <span>Einheiten für neue Wetter-Widgets</span>
+        <select name="units">
+          <option value="metric">Metrisch (°C, km/h)</option>
+          <option value="imperial">Imperial (°F, mph)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Admin-Passwort</span>
+        <input name="admin_password" type="password" autocomplete="new-password" placeholder="Unverändert lassen">
+        <small id="password-state"></small>
+      </label>
+      <label class="check" id="remove-password-row" hidden>
+        <input name="remove_password" type="checkbox">
+        <span>Passwortschutz entfernen</span>
+      </label>
+      <div class="actions">
+        <button class="btn primary" type="submit" value="save">Speichern</button>
+        <button class="btn" type="button" id="settings-cancel">Abbrechen</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="unsaved-dialog" class="dialog" aria-labelledby="unsaved-title">
+    <h2 id="unsaved-title">Änderungen speichern?</h2>
+    <p class="muted">Du hast Einstellungen geändert, aber noch nicht gespeichert.</p>
+    <div class="actions">
+      <button class="btn" type="button" data-choice="cancel">Abbrechen</button>
+      <button class="btn danger" type="button" data-choice="discard">Verwerfen</button>
+      <button class="btn primary" type="button" data-choice="save" autofocus>Speichern</button>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="/assets/app.js"></script>
+  <script src="/assets/admin.js"></script>
+</body>
+</html>
