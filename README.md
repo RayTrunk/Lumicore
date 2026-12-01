@@ -85,6 +85,13 @@ Widget liegt auf genau einer davon, und das Display blendet im eingestellten Tak
 („Seitenwechsel“, 5 Sekunden bis 1 Stunde) zur nächsten Seite über. Leere Seiten werden
 übersprungen.
 
+Jedes Display kann ein Hintergrundbild bekommen: ein eigenes Foto, das Bild des Tages von
+Bing oder das Bild des Tages von Wikimedia Commons. Der Server lädt die Tagesbilder
+stündlich nach und liefert sie selbst aus; ein Regler dunkelt das Bild ab, damit die
+Schrift lesbar bleibt. Die Bilder von Wikimedia Commons sind frei lizenziert und brauchen
+den eingeblendeten Bildnachweis. Die Bilder von Bing sind urheberrechtlich geschützt und
+nur als Hintergrund zum privaten Gebrauch gedacht.
+
 Der Browser spricht nie mit Drittanbietern. Der Server ruft alle Quellen ab, speichert den
 letzten gültigen Stand in SQLite und sendet Änderungen per WebSocket an die Displays.
 Fällt eine Quelle aus, bleibt der letzte Stand sichtbar.
