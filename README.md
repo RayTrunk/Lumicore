@@ -79,6 +79,11 @@ in einem Ordner neben der Datenbank (`lumicore.db` → `lumicore.media/`). Erlau
 JPEG, PNG, WebP, GIF und AVIF bis 15 MB, höchstens 200 Fotos pro Widget. Displays laden
 die Bilder ohne Anmeldung unter `/media/<zufälliger Name>`.
 
+Ein Display kann bis zu acht Seiten haben. Über dem Raster legt man Seiten an, jedes
+Widget liegt auf genau einer davon, und das Display blendet im eingestellten Takt
+(„Seitenwechsel“, 5 Sekunden bis 1 Stunde) zur nächsten Seite über. Leere Seiten werden
+übersprungen.
+
 Der Browser spricht nie mit Drittanbietern. Der Server ruft alle Quellen ab, speichert den
 letzten gültigen Stand in SQLite und sendet Änderungen per WebSocket an die Displays.
 Fällt eine Quelle aus, bleibt der letzte Stand sichtbar.

@@ -636,12 +636,16 @@
       el.append(this.grid, this.overlay, this.night);
       this.minute = Math.floor(Date.now() / 60000);
       this.shiftStep = 0;
+      /** Angezeigte Seite (ab 0) und der Zeitpunkt, seit dem sie steht. */
+      this.page = 0;
+      this.pageSince = Date.now();
 
       this.measure();
       new ResizeObserver(() => this.measure()).observe(el);
       setInterval(() => {
         const now = Date.now();
         for (const item of this.items.values()) item.view.tick?.(now);
+        this.rotate(now);
         const minute = Math.floor(now / 60000);
         if (minute !== this.minute) {
           this.minute = minute;
@@ -675,6 +679,37 @@
       if (advance) this.shiftStep = (this.shiftStep + 1) % PIXEL_SHIFT.length;
       const [x, y] = PIXEL_SHIFT[this.shiftStep];
       this.grid.style.transform = `translate(${x}px, ${y}px)`;
+    }
+
+    /** Zeigt eine Seite; Widgets der anderen Seiten werden ausgeblendet. */
+    showPage(page) {
+      this.page = page;
+      this.pageSince = Date.now();
+      for (const item of this.items.values()) {
+        item.el.classList.toggle('is-offpage', (item.widget.page || 0) !== page);
+      }
+    }
+
+    /** Die nächste Seite nach `page`, auf der etwas liegt; `page` selbst, wenn es keine andere gibt. */
+    nextPage(page) {
+      const pages = Math.max(1, Number(this.state?.display.theme.pages) || 1);
+      const used = new Set([...this.items.values()].map((item) => item.widget.page || 0));
+      for (let step = 1; step <= pages; step++) {
+        const candidate = (page + step) % pages;
+        if (used.has(candidate)) return candidate;
+      }
+      return page;
+    }
+
+    /** Blättert auf dem Display weiter, sobald die Seite lange genug stand. Der Editor blättert nicht. */
+    rotate(now) {
+      const theme = this.state?.display.theme;
+      if (this.opts.editor || !theme || (Number(theme.pages) || 1) < 2) return;
+      const interval = Math.min(Math.max(Number(theme.page_interval) || 30, 5), 3600) * 1000;
+      if (now - this.pageSince < interval) return;
+      const next = this.nextPage(this.page);
+      if (next === this.page) this.pageSince = now;
+      else this.showPage(next);
     }
 
     /** Eine „Einheit“ ist ein Hundertstel der Bühnenbreite; alle Größen leiten sich davon ab. */
@@ -739,6 +774,14 @@
           this.items.delete(id);
         }
       }
+
+      // Die Seite bleibt stehen, solange es sie noch gibt und auf dem Display etwas darauf liegt.
+      const pages = Math.max(1, Number(theme.pages) || 1);
+      let page = this.page < pages ? this.page : 0;
+      const hasWidgets = (p) => widgets.some((w) => (w.page || 0) === p);
+      if (!this.opts.editor && !hasWidgets(page)) page = this.nextPage(page);
+      if (page !== this.page) this.showPage(page);
+      else for (const item of this.items.values()) item.el.classList.toggle('is-offpage', (item.widget.page || 0) !== page);
 
       const empty = !this.opts.editor && widgets.length === 0;
       if (empty) this.showSetup('Dieses Display ist noch leer', state.setup);

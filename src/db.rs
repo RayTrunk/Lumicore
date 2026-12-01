@@ -97,7 +97,7 @@ fn theme_json(theme: &Theme) -> String {
 // ----------------------------------------------------------------- Widgets
 
 const WIDGET_SELECT: &str = "SELECT id, display_id, widget_type, title, grid_x, grid_y, grid_w, grid_h, \
-     config, refresh_interval_sec, enabled FROM widgets";
+     config, refresh_interval_sec, enabled, page FROM widgets";
 
 pub async fn all_widgets(pool: &SqlitePool) -> sqlx::Result<Vec<Widget>> {
     let sql = format!("{WIDGET_SELECT} ORDER BY id");
@@ -121,7 +121,7 @@ pub async fn get_widget(pool: &SqlitePool, id: i64) -> sqlx::Result<Option<Widge
 pub async fn insert_widget(pool: &SqlitePool, widget: &Widget) -> sqlx::Result<i64> {
     let result = sqlx::query(
         "INSERT INTO widgets (display_id, widget_type, title, grid_x, grid_y, grid_w, grid_h, \
-         config, refresh_interval_sec, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         config, refresh_interval_sec, enabled, page) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(widget.display_id)
     .bind(&widget.widget_type)
@@ -133,6 +133,7 @@ pub async fn insert_widget(pool: &SqlitePool, widget: &Widget) -> sqlx::Result<i
     .bind(widget.config.to_string())
     .bind(widget.refresh_interval_sec)
     .bind(widget.enabled)
+    .bind(widget.page)
     .execute(pool)
     .await?;
     Ok(result.last_insert_rowid())
@@ -145,6 +146,20 @@ pub async fn update_widget(pool: &SqlitePool, widget: &Widget) -> sqlx::Result<(
         .bind(widget.refresh_interval_sec)
         .bind(widget.enabled)
         .bind(widget.id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Verschiebt ein Widget auf eine andere Seite, an den dort freien Platz.
+pub async fn move_widget(pool: &SqlitePool, id: i64, page: i64, slot: &LayoutItem) -> sqlx::Result<()> {
+    sqlx::query("UPDATE widgets SET page = ?, grid_x = ?, grid_y = ?, grid_w = ?, grid_h = ? WHERE id = ?")
+        .bind(page)
+        .bind(slot.grid_x)
+        .bind(slot.grid_y)
+        .bind(slot.grid_w)
+        .bind(slot.grid_h)
+        .bind(id)
         .execute(pool)
         .await?;
     Ok(())
@@ -281,7 +296,7 @@ pub async fn replace_all(pool: &SqlitePool, backup: &crate::backup::Backup) -> s
         for widget in &display.widgets {
             sqlx::query(
                 "INSERT INTO widgets (display_id, widget_type, title, grid_x, grid_y, grid_w, grid_h, \
-                 config, refresh_interval_sec, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 config, refresh_interval_sec, enabled, page) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(display_id)
             .bind(&widget.widget_type)
@@ -293,6 +308,7 @@ pub async fn replace_all(pool: &SqlitePool, backup: &crate::backup::Backup) -> s
             .bind(widget.config.to_string())
             .bind(widget.refresh_interval_sec)
             .bind(widget.enabled)
+            .bind(widget.page)
             .execute(&mut *tx)
             .await?;
         }

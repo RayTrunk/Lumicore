@@ -1,0 +1,2 @@
+# Skripte laufen auf Linux und brauchen dort Unix-Zeilenenden.
+*.sh text eol=lf

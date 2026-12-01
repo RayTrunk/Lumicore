@@ -14,6 +14,8 @@
     display: null,
     widgets: [],
     selected: null,
+    /** Seite des Displays, die der Editor gerade zeigt (ab 0). */
+    page: 0,
     selectAfter: null,
     connection: null,
     dragging: false,
@@ -93,6 +95,7 @@
     if (!display) return;
     S.display = display;
     S.selected = null;
+    S.page = 0;
     S.pending = null;
     S.widgets = [];
     S.connection?.close();
@@ -163,6 +166,8 @@
     S.display = display;
     sizeStage();
     stage.apply(message);
+    // Der Editor bleibt auf seiner Seite, auch wenn ein neuer Zustand eintrifft.
+    showPage(S.page);
     drawCells();
     for (const item of stage.items.values()) describe(item);
     syncLayoutFields();
@@ -400,9 +405,12 @@
   }
 
   function collides(id, rect) {
+    const page = stage.items.get(id)?.widget.page || 0;
     for (const [otherId, item] of stage.items) {
       if (otherId === id) continue;
       const o = item.widget;
+      // Widgets auf anderen Seiten belegen keinen Platz auf dieser.
+      if ((o.page || 0) !== page) continue;
       if (
         rect.grid_x < o.grid_x + o.grid_w &&
         o.grid_x < rect.grid_x + rect.grid_w &&
@@ -498,10 +506,67 @@
   $('#palette').addEventListener('click', async (event) => {
     const button = event.target.closest('[data-type]');
     if (!button || !S.display || !(await confirmLeave())) return;
-    const created = await attempt(() => api('POST', `/displays/${S.display.id}/widgets`, { widget_type: button.dataset.type }));
+    const created = await attempt(() =>
+      api('POST', `/displays/${S.display.id}/widgets`, { widget_type: button.dataset.type, page: S.page }),
+    );
     if (!created) return;
     // Die Auswahl folgt, sobald der neue Zustand per WebSocket eintrifft.
     S.selectAfter = created.id;
+  });
+
+  // --------------------------------------------------------------- Seiten
+
+  const MAX_PAGES = 8;
+  const pageCount = () => S.display?.theme.pages || 1;
+
+  function renderPages() {
+    const count = pageCount();
+    const tabs = Array.from(
+      { length: count },
+      (_, i) => `<button type="button" class="tab${i === S.page ? ' is-active' : ''}" data-page="${i}" aria-pressed="${i === S.page}">Seite ${i + 1}</button>`,
+    );
+    if (count < MAX_PAGES) tabs.push('<button type="button" class="btn ghost" data-pages="add">+ Seite</button>');
+    if (count > 1) tabs.push('<button type="button" class="btn ghost" data-pages="remove">Letzte Seite entfernen</button>');
+    $('#pages').innerHTML = tabs.join('');
+  }
+
+  /** Ändert die Seitenzahl sofort, unabhängig vom offenen Formular. */
+  async function setPageCount(count) {
+    const d = S.display;
+    const saved = await attempt(() => api('PUT', `/displays/${d.id}`, { name: d.name, slug: d.slug, theme: { ...d.theme, pages: count } }));
+    if (!saved) return false;
+    S.display = saved;
+    const index = S.displays.findIndex((other) => other.id === saved.id);
+    if (index >= 0) S.displays[index] = saved;
+    return true;
+  }
+
+  function showPage(page) {
+    S.page = Math.min(Math.max(page, 0), pageCount() - 1);
+    stage.showPage(S.page);
+    renderPages();
+  }
+
+  $('#pages').addEventListener('click', async (event) => {
+    const tab = event.target.closest('[data-page]');
+    const action = event.target.closest('[data-pages]')?.dataset.pages;
+    if (!tab && !action) return;
+    if (!(await confirmLeave())) return;
+    const count = pageCount();
+    if (tab) {
+      S.selected = null;
+      showPage(Number(tab.dataset.page));
+    } else if (action === 'add') {
+      if (!(await setPageCount(count + 1))) return;
+      S.selected = null;
+      showPage(count);
+    } else {
+      // Der Server lehnt ab, solange auf der letzten Seite noch Widgets liegen.
+      if (!(await setPageCount(count - 1))) return;
+      S.selected = null;
+      showPage(Math.min(S.page, count - 2));
+    }
+    renderPanel();
   });
 
   // ---------------------------------------------------------------- Panel
@@ -551,6 +616,11 @@
           `<select name="orientation">${options([['landscape', 'Querformat'], ['portrait', 'Hochformat']], landscape ? 'landscape' : 'portrait')}</select>`,
         )}
         ${field('Rasterzeilen', `<input name="grid_rows" type="number" min="2" max="48" value="${t.grid_rows}" required>`, `Das Raster hat immer ${d.grid_cols} Spalten.`)}
+        ${field(
+          'Seitenwechsel (Sekunden)',
+          `<input name="page_interval" type="number" min="5" max="3600" value="${t.page_interval ?? 30}" required>`,
+          'So lange bleibt eine Seite stehen. Gilt, sobald das Display mehrere Seiten hat; Seiten legt man über dem Raster an.',
+        )}
         ${field(
           'Hintergrund',
           `<select name="background_preset">${options([...Object.entries(BACKGROUNDS), ['custom', 'Eigene Farbe']], isCustom ? 'custom' : background)}</select>`,
@@ -634,7 +704,9 @@
     S.save = async () => {
       if (!form.reportValidity()) return false;
       const theme = {
-        ...t,
+        // Vom aktuellen Stand ausgehen: die Seitenzahl ändert sich außerhalb dieses Formulars.
+        ...S.display.theme,
+        page_interval: Number(el.page_interval.value),
         width: Number(el.width.value),
         height: Number(el.height.value),
         grid_rows: Number(el.grid_rows.value),
@@ -1017,6 +1089,17 @@
             ${field('Breite', '<input name="lay.w" type="number" min="1" step="1" inputmode="numeric">')}
             ${field('Höhe', '<input name="lay.h" type="number" min="1" step="1" inputmode="numeric">')}
           </div>
+          ${
+            pageCount() > 1
+              ? field(
+                  'Seite',
+                  `<select name="lay.page">${options(
+                    Array.from({ length: pageCount() }, (_, i) => [String(i), `Seite ${i + 1}`]),
+                    String(widget.page || 0),
+                  )}</select>`,
+                )
+              : ''
+          }
           <small>Wird sofort übernommen.</small>
         </fieldset>
         ${kind.polls ? '<div class="status" id="widget-status"></div>' : ''}
@@ -1033,7 +1116,15 @@
     $('#back').addEventListener('click', () => select(null));
     syncLayoutFields();
 
-    form.querySelector('.layout').addEventListener('change', () => {
+    form.querySelector('.layout').addEventListener('change', async (event) => {
+      if (event.target.name === 'lay.page') {
+        // Auf eine andere Seite verschieben; der Editor wechselt mit.
+        const select = event.target;
+        const moved = await attempt(() => api('PUT', `/widgets/${widget.id}`, { page: Number(select.value) }), 'Widget verschoben');
+        if (moved) S.page = moved.page;
+        else select.value = String(widget.page || 0);
+        return;
+      }
       const read = (name) => Math.round(Number(form.elements[name].value));
       const wanted = { grid_x: read('lay.x') - 1, grid_y: read('lay.y') - 1, grid_w: read('lay.w'), grid_h: read('lay.h') };
       queueLayout(widget.id, (current) => {

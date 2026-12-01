@@ -84,6 +84,8 @@ pub struct BackupWidget {
     pub refresh_interval_sec: i64,
     #[serde(default = "enabled_by_default")]
     pub enabled: bool,
+    #[serde(default)]
+    pub page: i64,
 }
 
 fn enabled_by_default() -> bool {
@@ -156,6 +158,7 @@ pub fn validated(mut backup: Backup) -> AppResult<Backup> {
             .clamped(GRID_COLS, display.theme.grid_rows);
             (widget.grid_x, widget.grid_y, widget.grid_w, widget.grid_h) =
                 (rect.grid_x, rect.grid_y, rect.grid_w, rect.grid_h);
+            widget.page = widget.page.clamp(0, display.theme.pages - 1);
             widget.refresh_interval_sec = if widget.refresh_interval_sec <= 0 {
                 kind.default_refresh
             } else {
@@ -183,6 +186,7 @@ pub async fn export(State(state): State<AppState>) -> AppResult<Response> {
                 config: w.config,
                 refresh_interval_sec: w.refresh_interval_sec,
                 enabled: w.enabled,
+                page: w.page,
             })
             .collect();
         displays.push(BackupDisplay { slug: display.slug, name: display.name, theme: display.theme, widgets });

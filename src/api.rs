@@ -210,6 +210,11 @@ async fn update_display(
             return Err(AppError::Conflict(format!("Der Kurzname „{slug}“ ist bereits vergeben")));
         }
     }
+    if db::list_widgets(&state.pool, id).await?.iter().any(|w| w.page >= theme.pages) {
+        return Err(AppError::BadRequest(
+            "Auf den entfernten Seiten liegen noch Widgets. Bitte zuerst verschieben oder löschen.".into(),
+        ));
+    }
     db::update_display(&state.pool, id, &slug, &name, &theme).await?;
 
     // Widgets, die nach einer Rasteränderung überstehen würden, zurück ins Raster holen.
@@ -269,6 +274,9 @@ async fn list_widgets(State(state): State<AppState>, Path(id): Path<i64>) -> App
 #[derive(Deserialize)]
 struct WidgetCreate {
     widget_type: String,
+    /// Seite, auf der das Widget entsteht; ohne Angabe die erste.
+    #[serde(default)]
+    page: Option<i64>,
     #[serde(default)]
     title: Option<String>,
     #[serde(default)]
@@ -304,6 +312,14 @@ fn free_slot(existing: &[Widget], cols: i64, rows: i64, kind: &widgets::WidgetKi
     })
 }
 
+async fn widgets_on_page(state: &AppState, display_id: i64, page: i64) -> AppResult<Vec<Widget>> {
+    Ok(db::list_widgets(&state.pool, display_id)
+        .await?
+        .into_iter()
+        .filter(|widget| widget.page == page)
+        .collect())
+}
+
 pub(crate) fn clean_title(raw: &str) -> AppResult<String> {
     let title = raw.trim();
     if title.chars().count() > 80 {
@@ -328,7 +344,8 @@ async fn create_widget(
     }
     let config = widgets::normalize_config(kind.key, &config).map_err(AppError::BadRequest)?;
 
-    let existing = db::list_widgets(&state.pool, display_id).await?;
+    let page = input.page.unwrap_or(0).clamp(0, display.theme.pages - 1);
+    let existing = widgets_on_page(&state, display_id, page).await?;
     let slot = free_slot(&existing, display.grid_cols, display.theme.grid_rows, kind)
         .ok_or_else(|| AppError::BadRequest("Auf diesem Display ist kein Platz mehr frei".into()))?;
 
@@ -344,6 +361,7 @@ async fn create_widget(
         config,
         refresh_interval_sec: kind.default_refresh,
         enabled: true,
+        page,
     };
     widget.id = db::insert_widget(&state.pool, &widget).await?;
     state.broker.schedule(&widget);
@@ -361,6 +379,9 @@ struct WidgetUpdate {
     refresh_interval_sec: Option<i64>,
     #[serde(default)]
     enabled: Option<bool>,
+    /// Verschiebt das Widget auf eine andere Seite des Displays.
+    #[serde(default)]
+    page: Option<i64>,
 }
 
 async fn update_widget(
@@ -391,6 +412,26 @@ async fn update_widget(
         widget.enabled = enabled;
     }
     db::update_widget(&state.pool, &widget).await?;
+
+    if let Some(page) = input.page {
+        let display = require_display(&state, widget.display_id).await?;
+        let page = page.clamp(0, display.theme.pages - 1);
+        if page != widget.page {
+            // Den Platz behalten, wenn er auf der Zielseite frei ist; sonst den nächsten freien nehmen.
+            let others = widgets_on_page(&state, widget.display_id, page).await?;
+            let wanted = widget.layout();
+            let slot = if others.iter().any(|other| other.layout().overlaps(&wanted)) {
+                free_slot(&others, display.grid_cols, display.theme.grid_rows, kind)
+                    .ok_or_else(|| AppError::BadRequest("Auf dieser Seite ist kein Platz mehr frei".into()))?
+            } else {
+                wanted
+            };
+            db::move_widget(&state.pool, id, page, &slot).await?;
+            widget.page = page;
+            (widget.grid_x, widget.grid_y, widget.grid_w, widget.grid_h) =
+                (slot.grid_x, slot.grid_y, slot.grid_w, slot.grid_h);
+        }
+    }
 
     let config_changed = widget.config != before.config;
     if config_changed {
@@ -639,7 +680,7 @@ async fn run_setup(State(state): State<AppState>, Json(input): Json<SetupInput>)
     db::set_setting(&state.pool, "units", units).await?;
 
     let (cols, rows) = (display.grid_cols, display.theme.grid_rows);
-    let mut existing = db::list_widgets(&state.pool, display.id).await?;
+    let mut existing = widgets_on_page(&state, display.id, 0).await?;
     let mut created = 0;
     for (kind, config) in planned {
         let wanted = starter_rect(kind.key, cols, rows);
@@ -662,6 +703,7 @@ async fn run_setup(State(state): State<AppState>, Json(input): Json<SetupInput>)
             config,
             refresh_interval_sec: kind.default_refresh,
             enabled: true,
+            page: 0,
         };
         widget.id = db::insert_widget(&state.pool, &widget).await?;
         state.broker.schedule(&widget);

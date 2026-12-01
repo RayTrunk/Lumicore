@@ -38,6 +38,7 @@ pub async fn snapshot(state: &AppState, display: &Display) -> sqlx::Result<Value
             "grid_w": widget.grid_w,
             "grid_h": widget.grid_h,
             "enabled": widget.enabled,
+            "page": widget.page,
             "polls": polls,
             "config": widgets::public_config(&widget.widget_type, &widget.config),
         }));

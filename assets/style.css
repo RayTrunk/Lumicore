@@ -55,6 +55,22 @@ body {
   overflow: hidden;
 }
 
+/* Seitenwechsel: Widgets anderer Seiten bleiben im Raster, sind aber ausgeblendet. */
+.widget {
+  transition: opacity 0.8s ease;
+}
+
+.widget.is-offpage {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.8s ease, visibility 0s 0.8s;
+}
+
+.stage.editor .widget.is-offpage {
+  display: none;
+}
+
 .w-title {
   flex: none;
   margin-bottom: 0.6em;
@@ -922,6 +938,14 @@ body.admin {
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 12px;
+}
+
+.pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 8px;
 }
 
 .canvas-wrap {

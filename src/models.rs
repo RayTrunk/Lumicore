@@ -26,9 +26,14 @@ pub struct Theme {
     pub night_brightness: f64,
     /// Versetzt den Inhalt minütlich um wenige Pixel (Einbrennschutz für OLED).
     pub pixel_shift: bool,
+    /// Anzahl der Seiten, zwischen denen das Display wechselt.
+    pub pages: i64,
+    /// Sekunden, die eine Seite stehen bleibt.
+    pub page_interval: i64,
 }
 
 pub const NIGHT_MODES: &[&str] = &["off", "dim", "black"];
+pub const MAX_PAGES: i64 = 8;
 
 fn is_clock_time(s: &str) -> bool {
     match s.split_once(':') {
@@ -58,6 +63,8 @@ impl Default for Theme {
             night_end: "06:30".into(),
             night_brightness: 0.3,
             pixel_shift: false,
+            pages: 1,
+            page_interval: 30,
         }
     }
 }
@@ -93,6 +100,8 @@ impl Theme {
         self.width = self.width.clamp(240, 16384);
         self.height = self.height.clamp(240, 16384);
         self.grid_rows = self.grid_rows.clamp(2, 48);
+        self.pages = self.pages.clamp(1, MAX_PAGES);
+        self.page_interval = self.page_interval.clamp(5, 3600);
         Ok(self)
     }
 }
@@ -150,6 +159,8 @@ pub struct WidgetRow {
     pub config: String,
     pub refresh_interval_sec: i64,
     pub enabled: bool,
+    /// Seite des Displays, auf der das Widget liegt (ab 0).
+    pub page: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -165,6 +176,8 @@ pub struct Widget {
     pub config: Value,
     pub refresh_interval_sec: i64,
     pub enabled: bool,
+    /// Seite des Displays, auf der das Widget liegt (ab 0).
+    pub page: i64,
 }
 
 impl From<WidgetRow> for Widget {
@@ -181,6 +194,7 @@ impl From<WidgetRow> for Widget {
             config: serde_json::from_str(&row.config).unwrap_or(Value::Null),
             refresh_interval_sec: row.refresh_interval_sec,
             enabled: row.enabled,
+            page: row.page,
         }
     }
 }
