@@ -9,8 +9,9 @@ use serde_json::Value;
 
 use crate::accounts::CalendarInfo;
 use crate::widgets::calendar::Occurrence;
+use crate::widgets::tasks::Task;
 
-const SCOPE: &str = "offline_access User.Read Calendars.Read";
+const SCOPE: &str = "offline_access User.Read Calendars.Read Tasks.Read";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 const PAGE_SIZE: &str = "200";
 const MAX_PAGES: usize = 5;
@@ -308,10 +309,79 @@ pub async fn events(
     Ok(out)
 }
 
+/// Aufgabenlisten aus Microsoft To Do.
+pub async fn task_lists(http: &reqwest::Client, access_token: &str) -> Result<Vec<CalendarInfo>> {
+    let mut url = graph_url(&["me", "todo", "lists"])?;
+    url.query_pairs_mut().append_pair("$top", PAGE_SIZE);
+    let body = graph_get(http, access_token, url).await?;
+    let mut lists: Vec<CalendarInfo> = body["value"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|list| {
+            Some(CalendarInfo {
+                id: list["id"].as_str()?.to_string(),
+                name: list["displayName"].as_str().unwrap_or("Liste").to_string(),
+                color: None,
+            })
+        })
+        .collect();
+    lists.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(lists)
+}
+
+/// Wandelt eine To-Do-Aufgabe um; erledigte Aufgaben entfallen.
+fn task(item: &Value, tz: Tz) -> Option<Task> {
+    if item["status"].as_str() == Some("completed") {
+        return None;
+    }
+    let title = item["title"].as_str().unwrap_or("").trim();
+    if title.is_empty() {
+        return None;
+    }
+    // Die Fälligkeit ist Mitternacht in der Zeitzone des Nutzers, geliefert als UTC-Zeit.
+    let due = parse_time(&item["dueDateTime"]).map(|utc| Utc.from_utc_datetime(&utc).with_timezone(&tz).date_naive());
+    Some(Task { title: title.to_string(), due, important: item["importance"].as_str() == Some("high") })
+}
+
+/// Offene Aufgaben einer To-Do-Liste.
+pub async fn tasks(http: &reqwest::Client, access_token: &str, list: &str, tz: Tz) -> Result<Vec<Task>> {
+    let mut url = graph_url(&["me", "todo", "lists", list, "tasks"])?;
+    url.query_pairs_mut()
+        .append_pair("$filter", "status ne 'completed'")
+        .append_pair("$top", PAGE_SIZE);
+    let body = graph_get(http, access_token, url).await?;
+    Ok(body["value"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|item| task(item, tz))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn todo_tasks_are_converted() {
+        let open = json!({
+            "title": " Müll rausbringen ", "status": "notStarted", "importance": "high",
+            "dueDateTime": { "dateTime": "2026-12-05T23:00:00.0000000", "timeZone": "UTC" }
+        });
+        let converted = task(&open, chrono_tz::Europe::Vienna).unwrap();
+        assert_eq!(converted.title, "Müll rausbringen");
+        assert_eq!(converted.due.unwrap().to_string(), "2026-12-06");
+        assert!(converted.important);
+
+        let plain = task(&json!({ "title": "Brot", "status": "notStarted", "importance": "normal" }), chrono_tz::UTC).unwrap();
+        assert_eq!((plain.due, plain.important), (None, false));
+        assert!(task(&json!({ "title": "Fertig", "status": "completed" }), chrono_tz::UTC).is_none());
+        assert!(task(&json!({ "title": " ", "status": "notStarted" }), chrono_tz::UTC).is_none());
+    }
 
     #[test]
     fn ids_are_checked_before_they_reach_a_url() {

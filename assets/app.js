@@ -305,6 +305,70 @@
     };
   }
 
+  // -------------------------------------------------------------- Aufgaben
+
+  function tasksView(body, widget, ctx) {
+    const cfg = widget.config || {};
+    const timeZone = safeTimeZone(ctx.settings?.timezone);
+    const dayKeyFmt = new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    const plainDateFmt = new Intl.DateTimeFormat('de-DE', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+    const plainDate = (s) => plainDateFmt.format(new Date(`${s}T12:00:00Z`));
+
+    const root = document.createElement('div');
+    root.className = 'tasks';
+    body.append(root);
+    let tasks = [];
+    let total = 0;
+    let lastDay = '';
+
+    const dueLabel = (days, due) => {
+      if (days < -1) return `Seit ${plainDate(due)} fällig`;
+      if (days === -1) return 'Seit gestern fällig';
+      if (days === 0) return 'Heute';
+      if (days === 1) return 'Morgen';
+      return plainDate(due);
+    };
+
+    const render = () => {
+      const today = dayKeyFmt.format(new Date());
+      lastDay = today;
+      if (!tasks.length) {
+        root.innerHTML = '<div class="cal-empty">Alles erledigt</div>';
+        return;
+      }
+      const items = tasks.map((task) => {
+        const days = task.due ? dayDiff(today, task.due) : null;
+        const meta = [
+          cfg.show_due !== false && task.due ? dueLabel(days, task.due) : '',
+          cfg.show_list && task.list ? task.list : '',
+        ].filter(Boolean);
+        const classes = ['task', days !== null && days < 0 ? 'is-overdue' : '', task.important ? 'is-important' : ''];
+        return `<div class="${classes.filter(Boolean).join(' ')}" style="--c:${esc(task.color)}">
+            <span class="task-box"></span>
+            <div class="cal-text">
+              <div class="cal-title">${esc(task.title)}</div>
+              ${meta.length ? `<div class="cal-when">${esc(meta.join(' · '))}</div>` : ''}
+            </div>
+          </div>`;
+      });
+      const more = total - tasks.length;
+      if (more > 0) items.push(`<div class="task-more">und ${more} weitere</div>`);
+      root.innerHTML = items.join('');
+    };
+
+    return {
+      update(p) {
+        tasks = Array.isArray(p.tasks) ? p.tasks : [];
+        total = Number(p.total) || tasks.length;
+        render();
+      },
+      tick() {
+        // „Heute“ und „Morgen“ wandern mit dem Tageswechsel weiter.
+        if (dayKeyFmt.format(new Date()) !== lastDay) render();
+      },
+    };
+  }
+
   // ------------------------------------------------------------- REST/JSON
 
   function restView(body, widget) {
@@ -422,6 +486,7 @@
     weather: weatherView,
     calendar: calendarView,
     rest_json: restView,
+    tasks: tasksView,
     photos: photosView,
     text: textView,
   };

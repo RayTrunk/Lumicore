@@ -328,7 +328,7 @@ fn read_event(event: &IcalEvent, tz: Tz) -> Option<RawEvent> {
     })
 }
 
-fn param<'a>(prop: &'a Property, name: &str) -> Option<&'a str> {
+pub(crate) fn param<'a>(prop: &'a Property, name: &str) -> Option<&'a str> {
     prop.params
         .as_ref()?
         .iter()
@@ -337,7 +337,7 @@ fn param<'a>(prop: &'a Property, name: &str) -> Option<&'a str> {
         .map(String::as_str)
 }
 
-fn unescape(value: &str) -> String {
+pub(crate) fn unescape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars();
     while let Some(c) = chars.next() {
@@ -352,6 +352,15 @@ fn unescape(value: &str) -> String {
         }
     }
     out.trim().to_string()
+}
+
+/// Kalendertag eines iCal-Zeitwerts (z. B. die Fälligkeit einer Aufgabe) in der globalen Zeitzone.
+pub(crate) fn date_of(value: &str, tzid: Option<&str>, tz: Tz) -> Option<NaiveDate> {
+    let time = parse_time(value, tzid)?;
+    if time.all_day {
+        return Some(time.local.date());
+    }
+    Some(resolve(time.local, time.zone, tz).with_timezone(&tz).date_naive())
 }
 
 fn parse_time(value: &str, tzid: Option<&str>) -> Option<EvTime> {

@@ -23,6 +23,7 @@ use crate::caldav::{self, Credentials};
 use crate::error::{AppError, AppResult};
 use crate::msgraph::{self, Poll, Tokens};
 use crate::widgets::calendar::{parse_calendar, Occurrence};
+use crate::widgets::tasks::{parse_todos, Task};
 use crate::{db, AppState};
 
 pub const KINDS: &[&str] = &["caldav", "microsoft"];
@@ -124,10 +125,50 @@ fn store_tokens(config: &mut Value, tokens: &Tokens) {
 
 async fn list_calendars(pool: &SqlitePool, http: &reqwest::Client, account: &Account) -> anyhow::Result<Vec<CalendarInfo>> {
     match account.kind.as_str() {
-        "caldav" => caldav::discover(&account.credentials()).await,
+        "caldav" => caldav::discover(&account.credentials(), "VEVENT").await,
         "microsoft" => {
             let token = microsoft_token(pool, http, &account.id).await?;
             msgraph::calendars(http, &token).await
+        }
+        other => bail!("Unbekannte Kontoart „{other}“"),
+    }
+}
+
+async fn list_task_lists(pool: &SqlitePool, http: &reqwest::Client, account: &Account) -> anyhow::Result<Vec<CalendarInfo>> {
+    match account.kind.as_str() {
+        "caldav" => caldav::discover(&account.credentials(), "VTODO").await,
+        "microsoft" => {
+            let token = microsoft_token(pool, http, &account.id).await?;
+            msgraph::task_lists(http, &token).await
+        }
+        other => bail!("Unbekannte Kontoart „{other}“"),
+    }
+}
+
+/// Offene Aufgaben einer Liste aus einem Konto.
+pub async fn load_tasks(
+    pool: &SqlitePool,
+    http: &reqwest::Client,
+    account_id: &str,
+    list: &str,
+    tz: Tz,
+) -> anyhow::Result<Vec<Task>> {
+    let account = db::get_account(pool, account_id)
+        .await?
+        .context("Das Konto wurde entfernt")?;
+    match account.kind.as_str() {
+        "caldav" => {
+            let ics = caldav::todos_ics(&account.credentials(), list).await?;
+            if ics.trim().is_empty() {
+                return Ok(Vec::new());
+            }
+            tokio::task::spawn_blocking(move || parse_todos(&ics, tz))
+                .await
+                .context("Verarbeitung der Aufgaben abgebrochen")?
+        }
+        "microsoft" => {
+            let token = microsoft_token(pool, http, account_id).await?;
+            msgraph::tasks(http, &token, list, tz).await
         }
         other => bail!("Unbekannte Kontoart „{other}“"),
     }
@@ -176,6 +217,7 @@ pub fn router() -> Router<AppState> {
         .route("/accounts/microsoft/poll", post(microsoft_poll))
         .route("/accounts/{id}", delete(remove))
         .route("/accounts/{id}/calendars", get(calendars))
+        .route("/accounts/{id}/tasklists", get(task_lists))
 }
 
 async fn list(State(state): State<AppState>) -> AppResult<Json<Vec<Value>>> {
@@ -221,7 +263,7 @@ async fn add_caldav(State(state): State<AppState>, Json(input): Json<CaldavInput
     }
 
     let credentials = Credentials { url: url.to_string(), username: username.to_string(), password: input.password.clone() };
-    let found = caldav::discover(&credentials)
+    let found = caldav::discover(&credentials, "VEVENT")
         .await
         .map_err(|e| AppError::Upstream(format!("Verbindung fehlgeschlagen: {e:#}")))?;
 
@@ -347,7 +389,17 @@ async fn calendars(State(state): State<AppState>, Path(id): Path<String>) -> App
         .map_err(|e| AppError::Upstream(format!("Kalender konnten nicht geladen werden: {e:#}")))
 }
 
-/// Entfernt ein Konto und löst seine Kalender aus allen Kalender-Widgets.
+async fn task_lists(State(state): State<AppState>, Path(id): Path<String>) -> AppResult<Json<Vec<CalendarInfo>>> {
+    let account = db::get_account(&state.pool, &id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Konto nicht gefunden".into()))?;
+    list_task_lists(&state.pool, state.broker.http(), &account)
+        .await
+        .map(Json)
+        .map_err(|e| AppError::Upstream(format!("Listen konnten nicht geladen werden: {e:#}")))
+}
+
+/// Entfernt ein Konto und löst seine Kalender und Listen aus allen Widgets.
 async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> AppResult<StatusCode> {
     if db::get_account(&state.pool, &id).await?.is_none() {
         return Err(AppError::NotFound("Konto nicht gefunden".into()));
@@ -355,18 +407,25 @@ async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> AppRes
     db::delete_account(&state.pool, &id).await?;
 
     for mut widget in db::all_widgets(&state.pool).await? {
-        let Some(sources) = widget.config["sources"].as_array() else {
-            continue;
-        };
-        let kept: Vec<Value> = sources
-            .iter()
-            .filter(|source| source["account"].as_str() != Some(id.as_str()))
-            .cloned()
-            .collect();
-        if kept.len() == sources.len() {
+        // Kalender-Widgets führen ihre Auswahl unter „sources“, Aufgaben-Widgets unter „lists“.
+        let mut changed = false;
+        for key in ["sources", "lists"] {
+            let Some(sources) = widget.config[key].as_array() else {
+                continue;
+            };
+            let kept: Vec<Value> = sources
+                .iter()
+                .filter(|source| source["account"].as_str() != Some(id.as_str()))
+                .cloned()
+                .collect();
+            if kept.len() != sources.len() {
+                widget.config[key] = json!(kept);
+                changed = true;
+            }
+        }
+        if !changed {
             continue;
         }
-        widget.config["sources"] = json!(kept);
         db::update_widget(&state.pool, &widget).await?;
         // Der gespeicherte Stand enthält noch Termine des entfernten Kontos.
         state.broker.forget(widget.id).await;

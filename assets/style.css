@@ -362,6 +362,44 @@ body {
   opacity: 0.5;
 }
 
+/* --------------------------------------------------------------- Aufgaben */
+
+.tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  overflow: hidden;
+}
+
+.task {
+  display: flex;
+  gap: 0.65em;
+  min-width: 0;
+}
+
+.task-box {
+  flex: none;
+  width: 0.95em;
+  height: 0.95em;
+  margin-top: 0.18em;
+  border: 0.12em solid var(--c, var(--accent));
+  border-radius: 0.25em;
+}
+
+.task.is-important .cal-title {
+  font-weight: 700;
+}
+
+.task.is-overdue .cal-when {
+  color: #fca5a5;
+  opacity: 1;
+}
+
+.task-more {
+  font-size: 0.82em;
+  opacity: 0.5;
+}
+
 /* -------------------------------------------------------------- REST/JSON */
 
 .rest {

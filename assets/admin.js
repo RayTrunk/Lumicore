@@ -716,15 +716,19 @@
     }
     switch (spec['x-widget']) {
       case 'calendars':
+      case 'tasklists': {
         // Die Auswahl steckt als JSON in einem versteckten Feld und wird mit dem Formular gespeichert.
-        return `<div class="field">
+        const tasks = spec['x-widget'] === 'tasklists';
+        return `<div class="field source-picker" data-name="${name}" data-endpoint="${tasks ? 'tasklists' : 'calendars'}"
+              data-key="${tasks ? 'list' : 'calendar'}" data-noun="${tasks ? 'Liste' : 'Kalender'}">
             <span>${esc(spec.title)}</span>
             <input type="hidden" name="${name}" value="${esc(JSON.stringify(Array.isArray(current) ? current : []))}">
-            <ul class="picked" id="source-list"></ul>
-            <select id="source-account" data-live aria-label="Kalender aus einem Konto hinzufügen"></select>
-            <div class="results" id="source-results"></div>
+            <ul class="picked"></ul>
+            <select data-live aria-label="${tasks ? 'Liste' : 'Kalender'} aus einem Konto hinzufügen"></select>
+            <div class="results"></div>
             ${help ? `<small>${esc(help)}</small>` : ''}
           </div>`;
+      }
       case 'photos':
         // Fotos werden sofort übernommen (data-live) und zählen nicht als ungespeicherte Änderung.
         return `<div class="field" data-live>
@@ -860,21 +864,25 @@
     }
   }
 
-  /** Verdrahtet die Kalender-Auswahl aus verbundenen Konten im Formular eines Kalender-Widgets. */
+  /** Verdrahtet die Auswahl von Kalendern oder Aufgabenlisten aus verbundenen Konten. */
   function bindSources(form) {
-    const input = form.elements['cfg.sources'];
-    if (!input) return;
-    const list = $('#source-list');
-    const select = $('#source-account');
-    const results = $('#source-results');
+    for (const picker of form.querySelectorAll('.source-picker')) bindSourcePicker(form, picker);
+  }
+
+  function bindSourcePicker(form, picker) {
+    const { name, endpoint, key, noun } = picker.dataset;
+    const input = form.elements[name];
+    const list = $('.picked', picker);
+    const select = $('select', picker);
+    const results = $('.results', picker);
     const accountName = (id) => S.accounts.find((a) => a.id === id)?.name || 'entferntes Konto';
 
     const draw = () => {
       list.innerHTML = readList(input)
         .map(
           (s, i) => `<li>
-              <span>${esc(s.name || 'Kalender')}<small>${esc(accountName(s.account))}</small></span>
-              <button type="button" data-index="${i}" aria-label="${esc(s.name || 'Kalender')} entfernen">×</button>
+              <span>${esc(s.name || noun)}<small>${esc(accountName(s.account))}</small></span>
+              <button type="button" data-index="${i}" aria-label="${esc(s.name || noun)} entfernen">×</button>
             </li>`,
         )
         .join('');
@@ -886,7 +894,7 @@
     };
 
     select.innerHTML =
-      `<option value="">${S.accounts.length ? 'Kalender aus Konto hinzufügen …' : 'Noch kein Konto verbunden'}</option>` +
+      `<option value="">${S.accounts.length ? `${noun} aus Konto hinzufügen …` : 'Noch kein Konto verbunden'}</option>` +
       S.accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
     select.disabled = !S.accounts.length;
 
@@ -894,24 +902,24 @@
       const account = select.value;
       results.innerHTML = '';
       if (!account) return;
-      results.innerHTML = '<div class="none">Kalender werden geladen …</div>';
-      const calendars = await attempt(() => api('GET', `/accounts/${account}/calendars`));
+      results.innerHTML = '<div class="none">Wird geladen …</div>';
+      const calendars = await attempt(() => api('GET', `/accounts/${account}/${endpoint}`));
       if (select.value !== account) return;
       if (!calendars) return (results.innerHTML = '');
       const offer = () => {
         const picked = readList(input);
         const open = calendars
           .map((c, i) => [c, i])
-          .filter(([c]) => !picked.some((s) => s.account === account && s.calendar === c.id));
+          .filter(([c]) => !picked.some((s) => s.account === account && s[key] === c.id));
         results.innerHTML = open.length
           ? open.map(([c, i]) => `<button type="button" data-index="${i}">${esc(c.name)}</button>`).join('')
-          : `<div class="none">${calendars.length ? 'Alle Kalender dieses Kontos sind ausgewählt.' : 'Dieses Konto hat keine Kalender.'}</div>`;
+          : `<div class="none">${calendars.length ? 'Aus diesem Konto ist bereits alles ausgewählt.' : `Dieses Konto bietet hier nichts an (${noun}).`}</div>`;
       };
       results.onclick = (event) => {
         const button = event.target.closest('[data-index]');
         if (!button) return;
         const chosen = calendars[Number(button.dataset.index)];
-        write([...readList(input), { account, calendar: chosen.id, name: chosen.name }]);
+        write([...readList(input), { account, [key]: chosen.id, name: chosen.name }]);
         offer();
       };
       offer();
@@ -1158,7 +1166,7 @@
   async function accountsChanged() {
     await loadAccounts();
     renderAccounts();
-    if (!S.dirty && $('#source-account')) renderPanel();
+    if (!S.dirty && $('.source-picker')) renderPanel();
   }
 
   function applyCaldavPreset() {

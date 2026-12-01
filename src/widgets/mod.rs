@@ -1,5 +1,6 @@
 pub mod calendar;
 pub mod rest_json;
+pub mod tasks;
 pub mod weather;
 
 use anyhow::{bail, Result};
@@ -77,6 +78,18 @@ pub const KINDS: &[WidgetKind] = &[
         min_h: 1,
         default_refresh: 60,
         min_refresh: 5,
+        polls: true,
+    },
+    WidgetKind {
+        key: "tasks",
+        name: "Aufgaben",
+        description: "Aufgaben- oder Einkaufsliste aus Nextcloud, Microsoft To Do und anderen Konten",
+        default_w: 4,
+        default_h: 4,
+        min_w: 1,
+        min_h: 1,
+        default_refresh: 300,
+        min_refresh: 60,
         polls: true,
     },
     WidgetKind {
@@ -214,6 +227,20 @@ pub fn schema(key: &str) -> Value {
                 "alert_color": { "type": "string", "title": "Hervorhebungsfarbe", "default": "#f87171", "x-widget": "color" }
             }
         }),
+        "tasks" => json!({
+            "type": "object",
+            "x-order": ["lists", "max_items", "show_due", "show_list"],
+            "properties": {
+                "lists": {
+                    "type": "array", "title": "Listen aus Konten", "default": [],
+                    "x-widget": "tasklists", "x-secret": true,
+                    "description": "Konten lassen sich oben unter „Konten“ verbinden. Gezeigt werden nur offene Aufgaben."
+                },
+                "max_items": { "type": "integer", "title": "Anzahl Einträge", "default": 10, "minimum": 1, "maximum": 50 },
+                "show_due": { "type": "boolean", "title": "Fälligkeit anzeigen", "default": true },
+                "show_list": { "type": "boolean", "title": "Namen der Liste anzeigen", "default": false }
+            }
+        }),
         "photos" => json!({
             "type": "object",
             "x-order": ["photos", "interval", "order", "fit"],
@@ -304,23 +331,24 @@ pub fn normalize_config(key: &str, input: &Value) -> Result<Value, String> {
                 Value::String(s) => s == "true",
                 _ => default.as_bool().unwrap_or(false),
             }),
-            // Liste der Kalender, die ein Kalender-Widget aus verbundenen Konten zeigt.
-            "array" if spec["x-widget"] == "calendars" => {
+            // Kalender oder Aufgabenlisten, die ein Widget aus verbundenen Konten zeigt.
+            "array" if matches!(spec["x-widget"].as_str(), Some("calendars" | "tasklists")) => {
+                let key = if spec["x-widget"] == "calendars" { "calendar" } else { "list" };
                 let mut sources: Vec<Value> = Vec::new();
                 for item in raw.as_array().map(Vec::as_slice).unwrap_or_default() {
                     let account = item["account"].as_str().unwrap_or("");
-                    let calendar = item["calendar"].as_str().unwrap_or("");
+                    let calendar = item[key].as_str().unwrap_or("");
                     let name: String = item["name"].as_str().unwrap_or("").trim().chars().take(200).collect();
                     if !crate::accounts::is_account_id(account) || calendar.is_empty() || calendar.len() > 2000 {
                         return Err(format!("„{title}“ enthält einen ungültigen Eintrag"));
                     }
-                    let known = sources.iter().any(|s| s["account"] == account && s["calendar"] == calendar);
+                    let known = sources.iter().any(|s| s["account"] == account && s[key] == calendar);
                     if !known {
-                        sources.push(json!({ "account": account, "calendar": calendar, "name": name }));
+                        sources.push(json!({ "account": account, key: calendar, "name": name }));
                     }
                 }
                 if sources.len() > 50 {
-                    return Err(format!("„{title}“ fasst höchstens 50 Kalender"));
+                    return Err(format!("„{title}“ fasst höchstens 50 Einträge"));
                 }
                 json!(sources)
             }
@@ -442,6 +470,7 @@ pub async fn fetch(ctx: &FetchCtx, widget_type: &str, cfg: &Value) -> Result<Val
     match widget_type {
         "weather" => weather::fetch(ctx, cfg).await,
         "calendar" => calendar::fetch(ctx, cfg).await,
+        "tasks" => tasks::fetch(ctx, cfg).await,
         "rest_json" => rest_json::fetch(ctx, cfg).await,
         other => bail!("Der Widget-Typ „{other}“ hat keine Datenquelle"),
     }

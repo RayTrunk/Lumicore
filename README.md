@@ -18,6 +18,32 @@ Ein leeres Display zeigt einen QR-Code, der direkt zur Verwaltung führt.
 Beim ersten Öffnen fragt die Verwaltung nach Ort, Zeitzone und einer optionalen
 Kalender-Adresse und legt daraus ein Start-Layout mit Uhr, Wetter und Kalender an.
 
+## Installation auf dem Raspberry Pi
+
+Das Skript `deploy/install.sh` richtet Lumicore als Systemdienst ein. Es legt den
+Benutzer `lumicore` an, speichert die Daten unter `/var/lib/lumicore` und startet den
+Dienst bei jedem Hochfahren.
+
+```bash
+# fertige Binary aus dem neuesten Release laden und installieren
+sudo LUMICORE_REPO=<besitzer>/<projekt> sh install.sh
+
+# oder eine selbst gebaute Binary installieren
+sudo sh deploy/install.sh --binary ./lumicore
+
+# zusätzlich Chromium beim Anmelden im Vollbild starten
+sudo sh deploy/install.sh --binary ./lumicore --kiosk
+```
+
+Weitere Optionen: `--port N`, `--version vX.Y.Z`, `--kiosk BENUTZER` und `--uninstall`
+(entfernt Dienst und Binary, die Daten bleiben). Fertige Binaries gibt es für 64-Bit-
+und 32-Bit-Systeme ab dem Raspberry Pi 2 sowie für x86-64; der Pi Zero und der Pi 1
+werden nicht unterstützt.
+
+Für den Kiosk muss der Desktop automatisch anmelden (`sudo raspi-config`, „System
+Options“, „Boot / Auto Login“), und der Bildschirmschoner sollte dort abgeschaltet
+sein. Das Protokoll zeigt `journalctl -u lumicore -f`.
+
 ## Optionen
 
 | Flag | Umgebungsvariable | Standard | Bedeutung |
@@ -43,6 +69,7 @@ chromium --kiosk --noerrdialogs "$(lumicore --kiosk-url default)"
 | `weather` | Open-Meteo, ohne API-Key; Ortssuche in der Verwaltung |
 | `calendar` | Eine oder mehrere iCal-Adressen, Wiederholungen werden aufgelöst |
 | `rest_json` | Beliebige JSON-API per GET, mit Headern, JSON-Pfad und Schwellenwert |
+| `tasks` | Offene Aufgaben oder Einkaufsliste aus verbundenen Konten (CalDAV, Microsoft To Do) |
 | `photos` | Diashow aus Fotos, die in der Verwaltung hochgeladen werden |
 | `text` | Freier Text in vier Größen |
 
@@ -73,13 +100,18 @@ eine eigene App-Registrierung, die einmalig angelegt wird:
    anlegen und die unterstützten Kontotypen wählen.
 2. Unter „Authentifizierung“ die Option „Öffentliche Clientflows zulassen“ aktivieren.
 3. Unter „API-Berechtigungen“ die delegierten Microsoft-Graph-Berechtigungen
-   `Calendars.Read` und `User.Read` hinzufügen (`offline_access` fragt Lumicore selbst an).
+   `Calendars.Read`, `Tasks.Read` und `User.Read` hinzufügen (`offline_access` fragt
+   Lumicore selbst an).
 4. Die „Anwendungs-ID (Client)“ in Lumicore eintragen und „Code anfordern“ wählen.
    Lumicore zeigt einen Code, der am Telefon oder Rechner bestätigt wird.
 
 Bei Firmenkonten muss je nach Richtlinie ein Administrator der App zustimmen. Für
 nationale Clouds lassen sich die Dienstadressen mit `LUMICORE_MS_LOGIN_URL` und
 `LUMICORE_MS_GRAPH_URL` überschreiben.
+
+Dieselben Konten liefern auch Aufgabenlisten für das Aufgaben-Widget: bei CalDAV jede
+Liste, die Aufgaben (`VTODO`) fasst, bei Microsoft die Listen aus Microsoft To Do. Die
+Erinnerungen von iCloud gehören nicht dazu; Apple bietet sie nicht mehr über CalDAV an.
 
 Passwörter und Token liegen unverschlüsselt in der SQLite-Datei und in der Sicherung.
 Displays bekommen sie nie zu sehen. Lumicore liest Kalender nur und ändert nichts.
@@ -120,6 +152,10 @@ Für `aarch64` wird ein passender C-Cross-Compiler benötigt (z. B. `gcc-aarch64
 oder man baut mit [`cross`](https://github.com/cross-rs/cross). Unter Windows wird die
 C-Runtime statisch gelinkt (`.cargo/config.toml`); für vollständig statische Linux-Binaries
 eignen sich die `*-unknown-linux-musl`-Targets.
+
+Die Release-Binaries entstehen in GitHub Actions (`.github/workflows/release.yml`): Ein
+Tag wie `v0.1.0` baut mit `cross` die drei Linux-Targets und die Windows-Binary und
+hängt sie samt `install.sh` an das Release.
 
 ## Aufbau
 

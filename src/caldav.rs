@@ -152,7 +152,7 @@ fn href_of(xml: &str, prop: &str, base: &Url) -> Result<Option<Url>> {
 }
 
 /// Liest die Kalender aus der Antwort auf die Abfrage des Kalender-Ordners.
-fn parse_calendars(xml: &str, base: &Url) -> Result<Vec<CalendarInfo>> {
+fn parse_calendars(xml: &str, base: &Url, component: &str) -> Result<Vec<CalendarInfo>> {
     let doc = parse(xml)?;
     let mut calendars = Vec::new();
     for response in named(doc.root(), "response") {
@@ -160,12 +160,14 @@ fn parse_calendars(xml: &str, base: &Url) -> Result<Vec<CalendarInfo>> {
         if !is_calendar {
             continue;
         }
-        // Reine Aufgaben- oder Notizlisten überspringen: ein Kalender muss Termine fassen.
+        // Kalender müssen Termine fassen, Aufgabenlisten Aufgaben. Nennt der Server keine
+        // Arten, gilt die Sammlung als Kalender, aber nicht als Aufgabenliste.
         let components: Vec<_> = named(response, "supported-calendar-component-set")
             .flat_map(|set| named(set, "comp"))
             .filter_map(|comp| comp.attribute("name"))
             .collect();
-        if !components.is_empty() && !components.iter().any(|c| c.eq_ignore_ascii_case("VEVENT")) {
+        let supported = components.iter().any(|c| c.eq_ignore_ascii_case(component));
+        if !supported && !(components.is_empty() && component == "VEVENT") {
             continue;
         }
         let Some(href) = named(response, "href").next().map(text_of) else {
@@ -197,8 +199,9 @@ fn parse_calendars(xml: &str, base: &Url) -> Result<Vec<CalendarInfo>> {
     Ok(calendars)
 }
 
-/// Findet alle Kalender eines Kontos: erst den Benutzer, dann dessen Kalender-Ordner.
-pub async fn discover(cred: &Credentials) -> Result<Vec<CalendarInfo>> {
+/// Findet die Kalender (`VEVENT`) oder Aufgabenlisten (`VTODO`) eines Kontos:
+/// erst den Benutzer, dann dessen Kalender-Ordner.
+pub async fn discover(cred: &Credentials, component: &str) -> Result<Vec<CalendarInfo>> {
     let start = Url::parse(cred.url.trim()).context("Die Server-Adresse ist ungültig")?;
     let (base, xml) = match dav(cred, "PROPFIND", &start, "0", FIND_PRINCIPAL).await {
         Ok(found) => found,
@@ -217,7 +220,7 @@ pub async fn discover(cred: &Credentials) -> Result<Vec<CalendarInfo>> {
     let (base, xml) = dav(cred, "PROPFIND", &principal, "0", FIND_HOME).await?;
     let home = href_of(&xml, "calendar-home-set", &base)?.unwrap_or(base);
     let (base, xml) = dav(cred, "PROPFIND", &home, "1", FIND_CALENDARS).await?;
-    parse_calendars(&xml, &base)
+    parse_calendars(&xml, &base, component)
 }
 
 /// Sammelt die iCal-Daten aller Termine aus der Antwort auf eine Kalender-Abfrage.
@@ -243,6 +246,18 @@ pub async fn events_ics(cred: &Credentials, calendar: &str, from: DateTime<Utc>,
         to.format(stamp)
     );
     let (_, xml) = dav(cred, "REPORT", &url, "1", &query).await?;
+    extract_calendar_data(&xml)
+}
+
+/// Ruft alle Aufgaben einer Liste als aneinandergereihte iCal-Blöcke ab.
+pub async fn todos_ics(cred: &Credentials, list: &str) -> Result<String> {
+    let url = Url::parse(list).context("Die Adresse der Liste ist ungültig")?;
+    let query = r#"<?xml version="1.0" encoding="utf-8"?>
+<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:prop><c:calendar-data/></d:prop>
+  <c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VTODO"/></c:comp-filter></c:filter>
+</c:calendar-query>"#;
+    let (_, xml) = dav(cred, "REPORT", &url, "1", query).await?;
     extract_calendar_data(&xml)
 }
 
@@ -303,7 +318,11 @@ mod tests {
             <d:resourcetype><d:collection/><c:calendar/></d:resourcetype></d:prop></d:propstat>
             <d:propstat><d:prop><d:displayname/><a:calendar-color/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response>
         </d:multistatus>"#;
-        let calendars = parse_calendars(xml, &url("https://p42-caldav.icloud.com/123/calendars/")).unwrap();
+        let base = url("https://p42-caldav.icloud.com/123/calendars/");
+        let lists = parse_calendars(xml, &base, "VTODO").unwrap();
+        assert_eq!(lists.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), vec!["Erinnerungen"]);
+
+        let calendars = parse_calendars(xml, &base, "VEVENT").unwrap();
         assert_eq!(calendars.len(), 2);
         assert_eq!(calendars[0].name, "arbeit");
         assert_eq!(calendars[0].color, None);
