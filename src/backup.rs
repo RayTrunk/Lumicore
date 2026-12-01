@@ -1,14 +1,18 @@
 //! Sicherung der gesamten Konfiguration als JSON-Datei und deren Wiederherstellung.
 
 use std::collections::HashSet;
+use std::io::{Cursor, Read, Write};
 
-use axum::extract::State;
+use axum::body::Bytes;
+use axum::extract::{Query, State};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::api::{clean_name, clean_slug, clean_timezone, clean_title, clean_units, MAX_REFRESH_SECS};
 use crate::broker::Event;
@@ -22,6 +26,11 @@ pub const VERSION: u32 = 1;
 const GRID_COLS: i64 = 12;
 const MAX_DISPLAYS: usize = 50;
 const MAX_WIDGETS: usize = 200;
+/// Obergrenze für eine hochgeladene Sicherung und für die Summe ihrer entpackten Fotos.
+pub const MAX_ARCHIVE_BYTES: usize = 1024 * 1024 * 1024;
+const MAX_CONFIG_BYTES: u64 = 8 * 1024 * 1024;
+const CONFIG_ENTRY: &str = "lumicore.json";
+const MEDIA_PREFIX: &str = "media/";
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Backup {
@@ -164,19 +173,129 @@ pub async fn export(State(state): State<AppState>) -> AppResult<Response> {
         },
         displays,
     };
-    let body = serde_json::to_string_pretty(&backup).map_err(|e| AppError::Internal(e.into()))?;
-    let disposition = format!("attachment; filename=\"lumicore-sicherung-{}.json\"", now.format("%Y-%m-%d"));
-    Ok((
-        [(CONTENT_TYPE, "application/json; charset=utf-8".to_string()), (CONTENT_DISPOSITION, disposition)],
-        body,
-    )
-        .into_response())
+    let mut photos = Vec::new();
+    for name in referenced_photos(&backup) {
+        // Fehlt eine Datei, bleibt sie einfach weg; der Rest der Sicherung ist trotzdem brauchbar.
+        if let Ok(bytes) = tokio::fs::read(state.media_dir.join(&name)).await {
+            photos.push((name, bytes));
+        }
+    }
+    let body = tokio::task::spawn_blocking(move || pack(&backup, &photos))
+        .await
+        .map_err(|e| AppError::Internal(e.into()))??;
+    let disposition = format!("attachment; filename=\"lumicore-sicherung-{}.zip\"", now.format("%Y-%m-%d"));
+    Ok(([(CONTENT_TYPE, "application/zip".to_string()), (CONTENT_DISPOSITION, disposition)], body).into_response())
 }
 
-/// Ersetzt alle Displays, Widgets und Einstellungen durch den Inhalt einer Sicherung.
-pub async fn import(State(state): State<AppState>, Json(backup): Json<Backup>) -> AppResult<Json<Value>> {
-    let mut backup = validated(backup)?;
-    // Fotos stecken nicht in der Sicherung: nur behalten, was auf diesem Gerät noch liegt.
+/// Namen aller Fotos, auf die die Foto-Widgets einer Sicherung verweisen, ohne Dopplungen.
+fn referenced_photos(backup: &Backup) -> Vec<String> {
+    let mut seen = HashSet::new();
+    backup
+        .displays
+        .iter()
+        .flat_map(|display| &display.widgets)
+        .filter(|widget| widget.widget_type == "photos")
+        .flat_map(|widget| media::photo_names(&widget.config))
+        .filter(|name| media::is_media_name(name) && seen.insert(name.clone()))
+        .collect()
+}
+
+/// Baut das Archiv: die Konfiguration als `lumicore.json`, die Fotos unter `media/`.
+fn pack(backup: &Backup, photos: &[(String, Vec<u8>)]) -> anyhow::Result<Vec<u8>> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file(CONFIG_ENTRY, SimpleFileOptions::default().compression_method(CompressionMethod::Deflated))?;
+    zip.write_all(serde_json::to_string_pretty(backup)?.as_bytes())?;
+    // Bilder sind bereits komprimiert; erneutes Packen kostet nur Rechenzeit.
+    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    for (name, bytes) in photos {
+        zip.start_file(format!("{MEDIA_PREFIX}{name}"), stored)?;
+        zip.write_all(bytes)?;
+    }
+    Ok(zip.finish()?.into_inner())
+}
+
+/// Inhalt einer Sicherungsdatei: die Konfiguration und die mitgelieferten Fotos.
+#[derive(Debug)]
+struct Unpacked {
+    backup: Backup,
+    photos: Vec<(String, Vec<u8>)>,
+}
+
+/// Liest eine Sicherung. Neben dem Archiv wird auch die reine JSON-Datei angenommen,
+/// etwa aus einer älteren Version oder von Hand aus dem Archiv herausgelöst.
+fn unpack(bytes: &[u8]) -> AppResult<Unpacked> {
+    let not_a_backup = || AppError::BadRequest("Die Datei ist keine Lumicore-Sicherung".into());
+    let damaged = || AppError::BadRequest("Die Sicherung ist beschädigt".into());
+    if !bytes.starts_with(b"PK") {
+        let backup = serde_json::from_slice(bytes).map_err(|_| not_a_backup())?;
+        return Ok(Unpacked { backup, photos: Vec::new() });
+    }
+
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|_| not_a_backup())?;
+    let backup: Backup = {
+        let entry = archive.by_name(CONFIG_ENTRY).map_err(|_| not_a_backup())?;
+        let mut text = Vec::new();
+        entry.take(MAX_CONFIG_BYTES).read_to_end(&mut text).map_err(|_| damaged())?;
+        serde_json::from_slice(&text).map_err(|_| not_a_backup())?
+    };
+
+    let mut photos = Vec::new();
+    let mut total = 0usize;
+    for name in referenced_photos(&backup) {
+        let Ok(entry) = archive.by_name(&format!("{MEDIA_PREFIX}{name}")) else {
+            continue;
+        };
+        // Die Obergrenzen gelten für den entpackten Inhalt, nicht für die Angabe im Archiv.
+        let mut data = Vec::new();
+        entry
+            .take(media::MAX_PHOTO_BYTES as u64 + 1)
+            .read_to_end(&mut data)
+            .map_err(|_| damaged())?;
+        total += data.len();
+        if total > MAX_ARCHIVE_BYTES {
+            return Err(AppError::BadRequest("Die Sicherung enthält zu viele Fotos".into()));
+        }
+        // Zu große Dateien und solche, die kein Bild des genannten Formats sind, bleiben weg.
+        if data.len() <= media::MAX_PHOTO_BYTES && media::matches_name(&name, &data) {
+            photos.push((name, data));
+        }
+    }
+    Ok(Unpacked { backup, photos })
+}
+
+#[derive(Deserialize)]
+pub struct ImportQuery {
+    /// `true` prüft die Datei nur und meldet ihren Inhalt, ohne etwas zu ändern.
+    #[serde(default)]
+    preview: bool,
+}
+
+/// Ersetzt alle Displays, Widgets und Einstellungen durch den Inhalt einer Sicherung
+/// und legt die mitgelieferten Fotos ab. Der Anfragekörper ist die Sicherungsdatei.
+pub async fn import(
+    State(state): State<AppState>,
+    Query(query): Query<ImportQuery>,
+    body: Bytes,
+) -> AppResult<Json<Value>> {
+    let unpacked = tokio::task::spawn_blocking(move || unpack(&body))
+        .await
+        .map_err(|e| AppError::Internal(e.into()))??;
+    let mut backup = validated(unpacked.backup)?;
+    if query.preview {
+        return Ok(Json(json!({
+            "exported_at": backup.exported_at,
+            "displays": backup.displays.len(),
+            "widgets": backup.displays.iter().map(|d| d.widgets.len()).sum::<usize>(),
+            "photos": unpacked.photos.len(),
+        })));
+    }
+
+    for (name, bytes) in &unpacked.photos {
+        media::store(&state.media_dir, name, bytes)
+            .await
+            .map_err(|e| AppError::Internal(anyhow::anyhow!("Foto konnte nicht gespeichert werden: {e}")))?;
+    }
+    // Fotos, die weder in der Sicherung noch auf diesem Gerät liegen, fallen aus den Listen.
     for widget in backup.displays.iter_mut().flat_map(|d| d.widgets.iter_mut()) {
         if widget.widget_type == "photos" {
             media::retain_existing(&state.media_dir, &mut widget.config).await;
@@ -207,7 +326,11 @@ pub async fn import(State(state): State<AppState>, Json(backup): Json<Backup>) -
         state.broker.publish(Event::Reload { display_id: display.id });
     }
     media::collect_garbage(&state).await;
-    Ok(Json(json!({ "displays": backup.displays.len(), "widgets": new_widgets.len() })))
+    Ok(Json(json!({
+        "displays": backup.displays.len(),
+        "widgets": new_widgets.len(),
+        "photos": unpacked.photos.len(),
+    })))
 }
 
 #[cfg(test)]
@@ -276,5 +399,51 @@ mod tests {
         let mut bad_zone = sample();
         bad_zone["settings"]["timezone"] = json!("Mars/Olympus");
         assert!(check(bad_zone).is_err());
+    }
+
+    const JPEG: &str = "0123456789abcdef0123456789abcdef.jpg";
+    const FAKE: &str = "fedcba9876543210fedcba9876543210.jpg";
+    const MISSING: &str = "00000000000000000000000000000000.png";
+
+    fn with_photos() -> Backup {
+        let mut value = sample();
+        value["displays"][0]["widgets"] = json!([{
+            "widget_type": "photos",
+            "grid_x": 0, "grid_y": 0, "grid_w": 4, "grid_h": 3,
+            "config": { "photos": [JPEG, FAKE, MISSING] }
+        }]);
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn archive_carries_config_and_photos() {
+        let jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+        let photos = vec![
+            (JPEG.to_string(), jpeg.clone()),
+            // Trägt die Endung .jpg, ist aber kein Bild: darf beim Einlesen nicht übernommen werden.
+            (FAKE.to_string(), b"<html></html>".to_vec()),
+        ];
+        let archive = pack(&with_photos(), &photos).unwrap();
+        assert!(archive.starts_with(b"PK"));
+
+        let unpacked = unpack(&archive).unwrap();
+        assert_eq!(unpacked.backup.displays[0].slug, "Flur");
+        assert_eq!(unpacked.photos, vec![(JPEG.to_string(), jpeg)]);
+    }
+
+    #[test]
+    fn plain_json_is_accepted_and_garbage_is_not() {
+        let json = serde_json::to_vec(&with_photos()).unwrap();
+        let unpacked = unpack(&json).unwrap();
+        assert_eq!(unpacked.backup.format, FORMAT);
+        assert!(unpacked.photos.is_empty());
+
+        assert!(unpack(b"das ist keine Sicherung").is_err());
+        assert!(unpack(b"PK\x03\x04 kaputtes Archiv").is_err());
+        // Ein gültiges Archiv ohne lumicore.json ist ebenfalls keine Sicherung.
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("anderes.txt", SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"hallo").unwrap();
+        assert!(unpack(&zip.finish().unwrap().into_inner()).is_err());
     }
 }

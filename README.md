@@ -57,13 +57,15 @@ Fällt eine Quelle aus, bleibt der letzte Stand sichtbar.
 
 ## Sicherung
 
-Unter „Einstellungen“ lässt sich die gesamte Konfiguration als JSON-Datei exportieren
-und wieder importieren (`GET /api/export`, `POST /api/import`). Ein Import ersetzt alle
-Displays, Widgets und Einstellungen; verbundene Displays laden sich danach neu. Die Datei
-enthält Kalender-Adressen und Zugangsdaten der Widgets, aber nicht das Admin-Passwort.
+Unter „Einstellungen“ lässt sich alles als ZIP-Archiv exportieren und wieder importieren
+(`GET /api/export`, `POST /api/import`). Das Archiv enthält die Konfiguration als
+`lumicore.json` und die hochgeladenen Fotos unter `media/`. Ein Import ersetzt alle
+Displays, Widgets und Einstellungen und legt die Fotos wieder ab; verbundene Displays
+laden sich danach neu. Die reine `lumicore.json` wird ebenfalls angenommen, dann ohne Fotos.
 
-Fotos stecken nicht in dieser Datei. Wer sie sichern will, kopiert zusätzlich den Ordner
-`lumicore.media/`. Beim Import bleiben Fotos erhalten, die auf dem Gerät noch vorhanden sind.
+Das Archiv enthält Kalender-Adressen und Zugangsdaten der Widgets, aber nicht das
+Admin-Passwort. Der Server baut und liest es im Arbeitsspeicher; eine Sicherung darf
+höchstens 1 GB groß sein.
 
 ## Sicherheit
 

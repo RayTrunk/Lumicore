@@ -40,7 +40,10 @@ pub fn router() -> Router<AppState> {
         .route("/settings", get(get_settings).put(update_settings))
         .route("/setup", post(run_setup))
         .route("/export", get(crate::backup::export))
-        .route("/import", post(crate::backup::import))
+        .route(
+            "/import",
+            post(crate::backup::import).layer(DefaultBodyLimit::max(crate::backup::MAX_ARCHIVE_BYTES)),
+        )
 }
 
 // ------------------------------------------------------------- Anmeldung

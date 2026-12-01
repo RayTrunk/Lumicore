@@ -63,6 +63,29 @@ fn sniff(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Prüft, ob der Inhalt zum Format passt, das die Endung des Namens verspricht.
+pub fn matches_name(name: &str, bytes: &[u8]) -> bool {
+    is_media_name(name) && name.rsplit_once('.').map(|(_, ext)| ext) == sniff(bytes)
+}
+
+/// Legt ein Foto unter seinem Namen ab. Erst vollständig schreiben, dann umbenennen:
+/// ein Display sieht nie ein halbes Bild. Vorhandene Dateien bleiben, wie sie sind,
+/// denn hinter einem Namen steckt immer derselbe Inhalt.
+pub async fn store(dir: &FsPath, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    tokio::fs::create_dir_all(dir).await?;
+    let target = dir.join(name);
+    if tokio::fs::try_exists(&target).await? {
+        return Ok(());
+    }
+    let partial = dir.join(format!("{name}.part"));
+    tokio::fs::write(&partial, bytes).await?;
+    if let Err(e) = tokio::fs::rename(&partial, &target).await {
+        let _ = tokio::fs::remove_file(&partial).await;
+        return Err(e);
+    }
+    Ok(())
+}
+
 fn new_name(ext: &str) -> String {
     let mut random = [0u8; 16];
     OsRng.fill_bytes(&mut random);
@@ -148,15 +171,9 @@ pub async fn upload(State(state): State<AppState>, Path(id): Path<i64>, body: By
 
     let name = new_name(ext);
     let dir = state.media_dir.as_path();
-    let io = |e: std::io::Error| AppError::Internal(anyhow::anyhow!("Foto konnte nicht gespeichert werden: {e}"));
-    tokio::fs::create_dir_all(dir).await.map_err(io)?;
-    // Erst vollständig schreiben, dann umbenennen: ein Display sieht nie ein halbes Bild.
-    let partial = dir.join(format!("{name}.part"));
-    tokio::fs::write(&partial, &body).await.map_err(io)?;
-    if let Err(e) = tokio::fs::rename(&partial, dir.join(&name)).await {
-        let _ = tokio::fs::remove_file(&partial).await;
-        return Err(io(e));
-    }
+    store(dir, &name, &body)
+        .await
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("Foto konnte nicht gespeichert werden: {e}")))?;
 
     let stored = name.clone();
     let result = save_photos(&state, id, move |names| names.push(stored)).await;

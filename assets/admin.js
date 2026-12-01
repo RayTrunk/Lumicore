@@ -1039,7 +1039,7 @@
 
   const importDialog = $('#import-dialog');
   const importFile = $('#import-file');
-  /** Die gelesene, noch nicht eingespielte Sicherung. */
+  /** Die gewählte, vom Server geprüfte, aber noch nicht eingespielte Sicherungsdatei. */
   let importBackup = null;
 
   $('#import-pick').addEventListener('click', () => importFile.click());
@@ -1049,27 +1049,19 @@
     // Zurücksetzen, damit dieselbe Datei erneut gewählt werden kann.
     importFile.value = '';
     if (!file) return;
-    let backup;
-    try {
-      backup = JSON.parse(await file.text());
-    } catch {
-      backup = null;
-    }
-    if (backup?.format !== 'lumicore-backup' || !Array.isArray(backup.displays)) {
-      toast('Die Datei ist keine Lumicore-Sicherung.', true);
-      return;
-    }
-    importBackup = backup;
-    const displays = backup.displays.length;
-    const widgets = backup.displays.reduce((sum, d) => sum + (Array.isArray(d.widgets) ? d.widgets.length : 0), 0);
-    const date = new Date(backup.exported_at);
+    // Der Server prüft die Datei und meldet ihren Inhalt, ohne schon etwas zu ändern.
+    const info = await attempt(() => api('POST', '/import?preview=true', file));
+    if (!info) return;
+    importBackup = file;
+    const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const date = new Date(info.exported_at);
     const when = Number.isNaN(date.getTime())
       ? ''
       : ` vom ${date.toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}`;
     $('#import-summary').textContent =
-      `Die Sicherung${when} enthält ${displays} ${displays === 1 ? 'Display' : 'Displays'} und ` +
-      `${widgets} ${widgets === 1 ? 'Widget' : 'Widgets'}. Sie ersetzt alle vorhandenen Displays, ` +
-      'Widgets und Einstellungen. Das Admin-Passwort bleibt, wie es ist.';
+      `Die Sicherung${when} enthält ${count(info.displays, 'Display', 'Displays')}, ` +
+      `${count(info.widgets, 'Widget', 'Widgets')} und ${count(info.photos, 'Foto', 'Fotos')}. ` +
+      'Sie ersetzt alle vorhandenen Displays, Widgets und Einstellungen. Das Admin-Passwort bleibt, wie es ist.';
     importDialog.showModal();
   });
 
