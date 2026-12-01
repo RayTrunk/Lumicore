@@ -428,6 +428,58 @@
     };
   }
 
+  // -------------------------------------------------------- Home Assistant
+
+  const HA_STATES = {
+    on: 'An', off: 'Aus', home: 'Zuhause', not_home: 'Unterwegs', open: 'Offen', closed: 'Geschlossen',
+    opening: 'Öffnet', closing: 'Schließt', locked: 'Verriegelt', unlocked: 'Entriegelt', playing: 'Läuft',
+    paused: 'Pausiert', idle: 'Bereit', standby: 'Bereit', heat: 'Heizen', cool: 'Kühlen', auto: 'Automatik',
+    charging: 'Lädt', cleaning: 'Reinigt', docked: 'Angedockt', armed_home: 'Scharf (zu Hause)',
+    armed_away: 'Scharf (abwesend)', disarmed: 'Unscharf', triggered: 'Alarm', unavailable: '–', unknown: '–',
+  };
+  // Binäre Sensoren melden nur „on“ oder „off“; die Bedeutung hängt von ihrer Art ab.
+  const HA_BINARY = {
+    door: ['Offen', 'Geschlossen'], window: ['Offen', 'Geschlossen'], opening: ['Offen', 'Geschlossen'],
+    garage_door: ['Offen', 'Geschlossen'], lock: ['Entriegelt', 'Verriegelt'], motion: ['Bewegung', 'Ruhig'],
+    occupancy: ['Belegt', 'Frei'], presence: ['Anwesend', 'Abwesend'], moisture: ['Nass', 'Trocken'],
+    smoke: ['Rauch', 'Kein Rauch'], gas: ['Gas', 'Kein Gas'], problem: ['Problem', 'In Ordnung'],
+    battery: ['Schwach', 'In Ordnung'], connectivity: ['Verbunden', 'Getrennt'], plug: ['An', 'Aus'],
+    power: ['An', 'Aus'], light: ['Hell', 'Dunkel'], update: ['Update verfügbar', 'Aktuell'],
+  };
+  const HA_ACTIVE = new Set(['on', 'open', 'home', 'playing', 'unlocked', 'heat', 'cool', 'cleaning', 'triggered']);
+
+  function homeAssistantView(body, widget) {
+    const cfg = widget.config || {};
+    const decimals = Number.isInteger(cfg.decimals) ? cfg.decimals : 1;
+    const numberFmt = new Intl.NumberFormat('de-DE', { maximumFractionDigits: decimals });
+    const root = document.createElement('div');
+    root.className = `ha ha-${cfg.layout === 'tiles' ? 'tiles' : 'list'}`;
+    body.append(root);
+
+    const valueOf = (e) => {
+      if (typeof e.number === 'number') return [numberFmt.format(e.number), e.unit || ''];
+      const binary = e.domain === 'binary_sensor' ? HA_BINARY[e.device_class] : null;
+      if (binary && (e.state === 'on' || e.state === 'off')) return [binary[e.state === 'on' ? 0 : 1], ''];
+      return [HA_STATES[e.state] ?? e.state, ''];
+    };
+
+    return {
+      update(p) {
+        const entities = Array.isArray(p.entities) ? p.entities : [];
+        root.innerHTML = entities
+          .map((e) => {
+            const [value, unit] = valueOf(e);
+            const active = typeof e.number !== 'number' && HA_ACTIVE.has(e.state);
+            return `<div class="ha-item${active ? ' is-active' : ''}">
+                <span class="ha-name">${esc(e.name)}</span>
+                <span class="ha-value">${esc(value)}${unit ? `<span class="ha-unit">${esc(unit)}</span>` : ''}</span>
+              </div>`;
+          })
+          .join('');
+      },
+    };
+  }
+
   // ------------------------------------------------------------- REST/JSON
 
   function restView(body, widget) {
@@ -546,6 +598,7 @@
     calendar: calendarView,
     rest_json: restView,
     tasks: tasksView,
+    homeassistant: homeAssistantView,
     photos: photosView,
     text: textView,
   };

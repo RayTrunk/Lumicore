@@ -83,7 +83,7 @@
 
   <dialog id="accounts-dialog" class="dialog wide" aria-labelledby="accounts-title">
     <h2 id="accounts-title">Konten</h2>
-    <p class="muted">Ein Konto wird einmal verbunden. Danach lassen sich seine Kalender in jedem Kalender-Widget auswählen.</p>
+    <p class="muted">Ein Konto wird einmal verbunden. Danach wählen die Widgets daraus ihre Kalender, Listen oder Entitäten.</p>
     <ul id="account-list" class="account-list"></ul>
 
     <details class="fold" id="caldav-fold">
@@ -140,6 +140,28 @@
           <button class="btn primary" type="submit">Code anfordern</button>
         </div>
         <div class="code-box" id="ms-code" role="status" hidden></div>
+      </form>
+    </details>
+
+    <details class="fold" id="ha-fold">
+      <summary>Home Assistant verbinden</summary>
+      <form id="ha-form">
+        <label class="field">
+          <span>Adresse</span>
+          <input name="url" type="url" inputmode="url" autocomplete="off" required placeholder="http://homeassistant.local:8123">
+        </label>
+        <label class="field">
+          <span>Zugriffstoken</span>
+          <input name="token" type="password" autocomplete="new-password" required>
+          <small>Ein langlebiges Zugriffstoken. Es lässt sich in Home Assistant im eigenen Profil unter „Sicherheit“ erstellen.</small>
+        </label>
+        <label class="field">
+          <span>Name (optional)</span>
+          <input name="name" maxlength="80" autocomplete="off" placeholder="z. B. Zuhause">
+        </label>
+        <div class="actions">
+          <button class="btn primary" type="submit">Verbinden</button>
+        </div>
       </form>
     </details>
 

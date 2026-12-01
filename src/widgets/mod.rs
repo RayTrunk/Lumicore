@@ -1,4 +1,5 @@
 pub mod calendar;
+pub mod homeassistant;
 pub mod rest_json;
 pub mod tasks;
 pub mod weather;
@@ -77,6 +78,18 @@ pub const KINDS: &[WidgetKind] = &[
         min_w: 1,
         min_h: 1,
         default_refresh: 60,
+        min_refresh: 5,
+        polls: true,
+    },
+    WidgetKind {
+        key: "homeassistant",
+        name: "Home Assistant",
+        description: "Zustände und Messwerte aus Home Assistant",
+        default_w: 4,
+        default_h: 3,
+        min_w: 1,
+        min_h: 1,
+        default_refresh: 30,
         min_refresh: 5,
         polls: true,
     },
@@ -233,6 +246,23 @@ pub fn schema(key: &str) -> Value {
                 "alert_color": { "type": "string", "title": "Hervorhebungsfarbe", "default": "#f87171", "x-widget": "color" }
             }
         }),
+        "homeassistant" => json!({
+            "type": "object",
+            "x-order": ["entities", "layout", "decimals"],
+            "properties": {
+                "entities": {
+                    "type": "array", "title": "Entitäten", "default": [],
+                    "x-widget": "entities", "x-secret": true,
+                    "description": "Home Assistant wird oben unter „Konten“ verbunden. Angezeigt wird der Name aus Home Assistant."
+                },
+                "layout": {
+                    "type": "string", "title": "Darstellung", "default": "list",
+                    "enum": ["list", "tiles"],
+                    "x-enum-labels": ["Liste", "Kacheln"]
+                },
+                "decimals": { "type": "integer", "title": "Nachkommastellen", "default": 1, "minimum": 0, "maximum": 3 }
+            }
+        }),
         "tasks" => json!({
             "type": "object",
             "x-order": ["lists", "max_items", "show_due", "show_list"],
@@ -338,14 +368,19 @@ pub fn normalize_config(key: &str, input: &Value) -> Result<Value, String> {
                 _ => default.as_bool().unwrap_or(false),
             }),
             // Kalender oder Aufgabenlisten, die ein Widget aus verbundenen Konten zeigt.
-            "array" if matches!(spec["x-widget"].as_str(), Some("calendars" | "tasklists")) => {
-                let key = if spec["x-widget"] == "calendars" { "calendar" } else { "list" };
+            "array" if matches!(spec["x-widget"].as_str(), Some("calendars" | "tasklists" | "entities")) => {
+                let key = match spec["x-widget"].as_str() {
+                    Some("calendars") => "calendar",
+                    Some("tasklists") => "list",
+                    _ => "entity",
+                };
                 let mut sources: Vec<Value> = Vec::new();
                 for item in raw.as_array().map(Vec::as_slice).unwrap_or_default() {
                     let account = item["account"].as_str().unwrap_or("");
                     let calendar = item[key].as_str().unwrap_or("");
                     let name: String = item["name"].as_str().unwrap_or("").trim().chars().take(200).collect();
-                    if !crate::accounts::is_account_id(account) || calendar.is_empty() || calendar.len() > 2000 {
+                    let malformed = key == "entity" && !homeassistant::is_entity_id(calendar);
+                    if !crate::accounts::is_account_id(account) || calendar.is_empty() || calendar.len() > 2000 || malformed {
                         return Err(format!("„{title}“ enthält einen ungültigen Eintrag"));
                     }
                     let known = sources.iter().any(|s| s["account"] == account && s[key] == calendar);
@@ -477,6 +512,7 @@ pub async fn fetch(ctx: &FetchCtx, widget_type: &str, cfg: &Value) -> Result<Val
         "weather" => weather::fetch(ctx, cfg).await,
         "calendar" => calendar::fetch(ctx, cfg).await,
         "tasks" => tasks::fetch(ctx, cfg).await,
+        "homeassistant" => homeassistant::fetch(ctx, cfg).await,
         "rest_json" => rest_json::fetch(ctx, cfg).await,
         other => bail!("Der Widget-Typ „{other}“ hat keine Datenquelle"),
     }

@@ -69,6 +69,7 @@ chromium --kiosk --noerrdialogs "$(lumicore --kiosk-url default)"
 | `weather` | Open-Meteo, ohne API-Key; Ortssuche in der Verwaltung |
 | `calendar` | iCal-Adressen und Kalender aus verbundenen Konten, als Terminliste oder Monatsübersicht |
 | `rest_json` | Beliebige JSON-API per GET, mit Headern, JSON-Pfad und Schwellenwert |
+| `homeassistant` | Zustände und Messwerte ausgewählter Entitäten, als Liste oder Kacheln |
 | `tasks` | Offene Aufgaben oder Einkaufsliste aus verbundenen Konten (CalDAV, Microsoft To Do) |
 | `photos` | Diashow aus Fotos, die in der Verwaltung hochgeladen werden |
 | `text` | Freier Text in vier Größen |
@@ -82,7 +83,7 @@ Der Browser spricht nie mit Drittanbietern. Der Server ruft alle Quellen ab, spe
 letzten gültigen Stand in SQLite und sendet Änderungen per WebSocket an die Displays.
 Fällt eine Quelle aus, bleibt der letzte Stand sichtbar.
 
-## Konten: Kalender ohne iCal-Adresse
+## Konten: Kalender, Aufgaben und Home Assistant
 
 Unter „Konten“ lassen sich Kalender-Konten verbinden. Danach wählt jedes Kalender-Widget
 aus, welche Kalender es zeigt. iCal-Adressen funktionieren weiterhin und lassen sich mit
@@ -112,6 +113,11 @@ nationale Clouds lassen sich die Dienstadressen mit `LUMICORE_MS_LOGIN_URL` und
 Dieselben Konten liefern auch Aufgabenlisten für das Aufgaben-Widget: bei CalDAV jede
 Liste, die Aufgaben (`VTODO`) fasst, bei Microsoft die Listen aus Microsoft To Do. Die
 Erinnerungen von iCloud gehören nicht dazu; Apple bietet sie nicht mehr über CalDAV an.
+
+**Home Assistant** wird mit seiner Adresse (z. B. `http://homeassistant.local:8123`) und
+einem langlebigen Zugriffstoken verbunden, das sich im eigenen Profil unter „Sicherheit“
+erstellen lässt. Das Home-Assistant-Widget wählt daraus bis zu 40 Entitäten; Lumicore
+liest nur und schaltet nichts.
 
 Passwörter und Token liegen unverschlüsselt in der SQLite-Datei und in der Sicherung.
 Displays bekommen sie nie zu sehen. Lumicore liest Kalender nur und ändert nichts.

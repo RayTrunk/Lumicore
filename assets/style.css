@@ -480,6 +480,74 @@ body {
   opacity: 0.5;
 }
 
+/* --------------------------------------------------------- Home Assistant */
+
+.ha {
+  overflow: hidden;
+}
+
+.ha-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45em;
+}
+
+.ha-list .ha-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1em;
+  min-width: 0;
+}
+
+.ha-name {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.7;
+}
+
+.ha-value {
+  flex: none;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ha-unit {
+  margin-left: 0.2em;
+  font-size: 0.75em;
+  opacity: 0.6;
+}
+
+.ha-item.is-active .ha-value {
+  color: var(--accent);
+}
+
+.ha-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5em, 1fr));
+  align-content: start;
+  gap: 0.9em 1.2em;
+}
+
+.ha-tiles .ha-item {
+  display: flex;
+  flex-direction: column-reverse;
+  min-width: 0;
+}
+
+.ha-tiles .ha-name {
+  font-size: 0.78em;
+}
+
+.ha-tiles .ha-value {
+  font-size: 2.1em;
+  font-weight: 200;
+  line-height: 1.15;
+}
+
 /* -------------------------------------------------------------- REST/JSON */
 
 .rest {
@@ -1103,6 +1171,10 @@ body.admin {
 .picked button:hover,
 .picked button:focus-visible {
   background: var(--a-danger);
+}
+
+.picker-filter {
+  margin-top: 6px;
 }
 
 .fold {

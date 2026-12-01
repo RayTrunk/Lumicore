@@ -716,15 +716,21 @@
     }
     switch (spec['x-widget']) {
       case 'calendars':
-      case 'tasklists': {
+      case 'tasklists':
+      case 'entities': {
         // Die Auswahl steckt als JSON in einem versteckten Feld und wird mit dem Formular gespeichert.
-        const tasks = spec['x-widget'] === 'tasklists';
-        return `<div class="field source-picker" data-name="${name}" data-endpoint="${tasks ? 'tasklists' : 'calendars'}"
-              data-key="${tasks ? 'list' : 'calendar'}" data-noun="${tasks ? 'Liste' : 'Kalender'}">
+        const picker = {
+          calendars: { key: 'calendar', noun: 'Kalender', kinds: 'caldav,microsoft' },
+          tasklists: { key: 'list', noun: 'Liste', kinds: 'caldav,microsoft' },
+          entities: { key: 'entity', noun: 'Entität', kinds: 'homeassistant' },
+        }[spec['x-widget']];
+        return `<div class="field source-picker" data-name="${name}" data-endpoint="${spec['x-widget']}"
+              data-key="${picker.key}" data-noun="${picker.noun}" data-kinds="${picker.kinds}">
             <span>${esc(spec.title)}</span>
             <input type="hidden" name="${name}" value="${esc(JSON.stringify(Array.isArray(current) ? current : []))}">
             <ul class="picked"></ul>
-            <select data-live aria-label="${tasks ? 'Liste' : 'Kalender'} aus einem Konto hinzufügen"></select>
+            <select data-live aria-label="${picker.noun} aus einem Konto hinzufügen"></select>
+            <input type="search" class="picker-filter" data-live placeholder="Filtern …" aria-label="Auswahl filtern" hidden>
             <div class="results"></div>
             ${help ? `<small>${esc(help)}</small>` : ''}
           </div>`;
@@ -871,9 +877,13 @@
 
   function bindSourcePicker(form, picker) {
     const { name, endpoint, key, noun } = picker.dataset;
+    const kinds = picker.dataset.kinds.split(',');
+    // Nur Konten anbieten, die zu diesem Feld passen (z. B. Home Assistant für Entitäten).
+    const accounts = S.accounts.filter((a) => kinds.includes(a.kind));
     const input = form.elements[name];
     const list = $('.picked', picker);
     const select = $('select', picker);
+    const filter = $('.picker-filter', picker);
     const results = $('.results', picker);
     const accountName = (id) => S.accounts.find((a) => a.id === id)?.name || 'entferntes Konto';
 
@@ -894,27 +904,38 @@
     };
 
     select.innerHTML =
-      `<option value="">${S.accounts.length ? `${noun} aus Konto hinzufügen …` : 'Noch kein Konto verbunden'}</option>` +
-      S.accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
-    select.disabled = !S.accounts.length;
+      `<option value="">${accounts.length ? `${noun} aus Konto hinzufügen …` : 'Noch kein passendes Konto verbunden'}</option>` +
+      accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
+    select.disabled = !accounts.length;
 
     select.addEventListener('change', async () => {
       const account = select.value;
       results.innerHTML = '';
+      filter.hidden = true;
+      filter.value = '';
       if (!account) return;
       results.innerHTML = '<div class="none">Wird geladen …</div>';
       const calendars = await attempt(() => api('GET', `/accounts/${account}/${endpoint}`));
       if (select.value !== account) return;
       if (!calendars) return (results.innerHTML = '');
+      // Lange Listen (Home Assistant hat schnell Hunderte Entitäten) bekommen ein Filterfeld.
+      filter.hidden = calendars.length <= 12;
       const offer = () => {
         const picked = readList(input);
+        const words = filter.value.trim().toLowerCase();
         const open = calendars
           .map((c, i) => [c, i])
-          .filter(([c]) => !picked.some((s) => s.account === account && s[key] === c.id));
+          .filter(([c]) => !picked.some((s) => s.account === account && s[key] === c.id))
+          .filter(([c]) => !words || `${c.name} ${c.detail || ''}`.toLowerCase().includes(words));
+        const more = open.length - 50;
         results.innerHTML = open.length
-          ? open.map(([c, i]) => `<button type="button" data-index="${i}">${esc(c.name)}</button>`).join('')
-          : `<div class="none">${calendars.length ? 'Aus diesem Konto ist bereits alles ausgewählt.' : `Dieses Konto bietet hier nichts an (${noun}).`}</div>`;
+          ? open
+              .slice(0, 50)
+              .map(([c, i]) => `<button type="button" data-index="${i}">${esc(c.name)}${c.detail ? ` <span class="region">${esc(c.detail)}</span>` : ''}</button>`)
+              .join('') + (more > 0 ? `<div class="none">${more} weitere. Bitte filtern.</div>` : '')
+          : `<div class="none">${words ? 'Kein Treffer.' : calendars.length ? 'Aus diesem Konto ist bereits alles ausgewählt.' : `Dieses Konto bietet hier nichts an (${noun}).`}</div>`;
       };
+      filter.oninput = offer;
       results.onclick = (event) => {
         const button = event.target.closest('[data-index]');
         if (!button) return;
@@ -1140,7 +1161,7 @@
   const accountsDialog = $('#accounts-dialog');
   const caldavForm = $('#caldav-form');
   const msForm = $('#ms-form');
-  const KIND_LABELS = { caldav: 'CalDAV', microsoft: 'Microsoft' };
+  const KIND_LABELS = { caldav: 'CalDAV', microsoft: 'Microsoft', homeassistant: 'Home Assistant' };
   /** Kennung der laufenden Microsoft-Anmeldung; ein neuer Wert beendet das alte Nachfragen. */
   let msAttempt = 0;
 
@@ -1231,6 +1252,23 @@
     caldavForm.reset();
     applyCaldavPreset();
     $('#caldav-fold').open = false;
+    await accountsChanged();
+  });
+
+  const haForm = $('#ha-form');
+  haForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const el = haForm.elements;
+    const submit = haForm.querySelector('[type="submit"]');
+    submit.disabled = true;
+    const result = await attempt(
+      () => api('POST', '/accounts/homeassistant', { name: el.name.value, url: el.url.value.trim(), token: el.token.value.trim() }),
+      'Home Assistant verbunden',
+    );
+    submit.disabled = false;
+    if (!result) return;
+    haForm.reset();
+    $('#ha-fold').open = false;
     await accountsChanged();
   });
 

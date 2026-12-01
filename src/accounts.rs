@@ -23,10 +23,11 @@ use crate::caldav::{self, Credentials};
 use crate::error::{AppError, AppResult};
 use crate::msgraph::{self, Poll, Tokens};
 use crate::widgets::calendar::{parse_calendar, Occurrence};
+use crate::widgets::homeassistant;
 use crate::widgets::tasks::{parse_todos, Task};
 use crate::{db, AppState};
 
-pub const KINDS: &[&str] = &["caldav", "microsoft"];
+pub const KINDS: &[&str] = &["caldav", "microsoft", "homeassistant"];
 const MAX_ACCOUNTS: usize = 20;
 /// Zugriffstoken werden etwas vor ihrem Ablauf erneuert.
 const TOKEN_MARGIN_SECS: i64 = 120;
@@ -82,6 +83,10 @@ impl Account {
                     .unwrap_or_default();
                 format!("{} · {host}", self.text("username"))
             }
+            "homeassistant" => reqwest::Url::parse(self.text("url"))
+                .ok()
+                .and_then(|url| url.host_str().map(str::to_string))
+                .unwrap_or_default(),
             _ => self.text("user").to_string(),
         };
         json!({ "id": self.id, "kind": self.kind, "name": self.name, "detail": detail })
@@ -132,6 +137,17 @@ async fn list_calendars(pool: &SqlitePool, http: &reqwest::Client, account: &Acc
         }
         other => bail!("Unbekannte Kontoart „{other}“"),
     }
+}
+
+/// Adresse und Zugriffstoken eines Home-Assistant-Kontos.
+pub async fn homeassistant_connection(pool: &SqlitePool, account_id: &str) -> anyhow::Result<(String, String)> {
+    let account = db::get_account(pool, account_id)
+        .await?
+        .context("Das Konto wurde entfernt")?;
+    if account.kind != "homeassistant" {
+        bail!("Das Konto ist kein Home Assistant");
+    }
+    Ok((account.text("url").to_string(), account.text("token").to_string()))
 }
 
 async fn list_task_lists(pool: &SqlitePool, http: &reqwest::Client, account: &Account) -> anyhow::Result<Vec<CalendarInfo>> {
@@ -213,6 +229,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/accounts", get(list))
         .route("/accounts/caldav", post(add_caldav))
+        .route("/accounts/homeassistant", post(add_homeassistant))
+        .route("/accounts/{id}/entities", get(entities))
         .route("/accounts/microsoft/start", post(microsoft_start))
         .route("/accounts/microsoft/poll", post(microsoft_poll))
         .route("/accounts/{id}", delete(remove))
@@ -275,6 +293,51 @@ async fn add_caldav(State(state): State<AppState>, Json(input): Json<CaldavInput
     };
     db::insert_account(&state.pool, &account).await?;
     Ok(Json(json!({ "account": account.public(), "calendars": found })))
+}
+
+#[derive(Deserialize)]
+struct HomeAssistantInput {
+    #[serde(default)]
+    name: String,
+    url: String,
+    token: String,
+}
+
+/// Prüft Adresse und Token gegen Home Assistant und speichert die Verbindung.
+async fn add_homeassistant(State(state): State<AppState>, Json(input): Json<HomeAssistantInput>) -> AppResult<Json<Value>> {
+    require_room(&state).await?;
+    let url = input.url.trim().trim_end_matches('/');
+    let token = input.token.trim();
+    let host = reqwest::Url::parse(url)
+        .ok()
+        .filter(|u| matches!(u.scheme(), "http" | "https"))
+        .and_then(|u| u.host_str().map(str::to_string))
+        .ok_or_else(|| AppError::BadRequest("Die Adresse muss mit http:// oder https:// beginnen".into()))?;
+    if token.is_empty() || token.len() > 2000 || url.len() > 500 {
+        return Err(AppError::BadRequest("Das Zugriffstoken fehlt oder eine Angabe ist zu lang".into()));
+    }
+    homeassistant::check(state.broker.http(), url, token)
+        .await
+        .map_err(|e| AppError::Upstream(format!("Verbindung fehlgeschlagen: {e:#}")))?;
+
+    let account = Account {
+        id: new_id(),
+        kind: "homeassistant".into(),
+        name: clean_account_name(&input.name, &host),
+        config: json!({ "url": url, "token": token }),
+    };
+    db::insert_account(&state.pool, &account).await?;
+    Ok(Json(json!({ "account": account.public() })))
+}
+
+async fn entities(State(state): State<AppState>, Path(id): Path<String>) -> AppResult<Json<Vec<Value>>> {
+    let (url, token) = homeassistant_connection(&state.pool, &id)
+        .await
+        .map_err(|e| AppError::BadRequest(format!("{e:#}")))?;
+    homeassistant::list_entities(state.broker.http(), &url, &token)
+        .await
+        .map(Json)
+        .map_err(|e| AppError::Upstream(format!("Entitäten konnten nicht geladen werden: {e:#}")))
 }
 
 /// Eine begonnene Microsoft-Anmeldung, bis der Nutzer den Code bestätigt hat.
@@ -407,9 +470,9 @@ async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> AppRes
     db::delete_account(&state.pool, &id).await?;
 
     for mut widget in db::all_widgets(&state.pool).await? {
-        // Kalender-Widgets führen ihre Auswahl unter „sources“, Aufgaben-Widgets unter „lists“.
+        // Je nach Widget heißt die Auswahl „sources“ (Kalender), „lists“ (Aufgaben) oder „entities“.
         let mut changed = false;
-        for key in ["sources", "lists"] {
+        for key in ["sources", "lists", "entities"] {
             let Some(sources) = widget.config[key].as_array() else {
                 continue;
             };
