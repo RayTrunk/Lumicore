@@ -235,11 +235,69 @@
     const plainDateFmt = new Intl.DateTimeFormat('de-DE', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
     const plainDate = (s) => plainDateFmt.format(new Date(`${s}T12:00:00Z`));
 
+    const month = cfg.view === 'month';
     const root = document.createElement('div');
-    root.className = 'cal';
+    root.className = month ? 'cal-month' : 'cal';
     body.append(root);
     let events = [];
     let lastMinute = -1;
+
+    const monthFmt = new Intl.DateTimeFormat('de-DE', { timeZone: 'UTC', month: 'long', year: 'numeric' });
+    const noon = (key) => new Date(`${key}T12:00:00Z`);
+    const addDays = (key, n) => {
+      const date = noon(key);
+      date.setUTCDate(date.getUTCDate() + n);
+      return date.toISOString().slice(0, 10);
+    };
+
+    /** Monatsraster: Wochen von Montag bis Sonntag, jeder Tag mit seinen Terminen. */
+    const renderMonth = () => {
+      const today = dayKeyFmt.format(new Date());
+      const first = `${today.slice(0, 8)}01`;
+      const offset = (noon(first).getUTCDay() + 6) % 7;
+      const start = addDays(first, -offset);
+      const daysInMonth = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0)).getUTCDate();
+      const weeks = Math.ceil((offset + daysInMonth) / 7);
+
+      // Mehrtägige Termine stehen an jedem ihrer Tage.
+      const byDay = new Map();
+      for (const ev of events) {
+        const startAt = new Date(ev.start);
+        const endAt = new Date(ev.end);
+        const from = ev.all_day ? ev.start_date : dayKeyFmt.format(startAt);
+        const to = ev.all_day ? ev.end_date : dayKeyFmt.format(endAt > startAt ? new Date(endAt - 1) : startAt);
+        for (let day = from, n = 0; day <= to && n < 62; day = addDays(day, 1), n++) {
+          if (!byDay.has(day)) byDay.set(day, []);
+          byDay.get(day).push({ ev, first: day === from });
+        }
+      }
+
+      let cells = '';
+      for (let i = 0; i < weeks * 7; i++) {
+        const key = addDays(start, i);
+        const list = byDay.get(key) || [];
+        // Bei mehr als drei Terminen weichen die letzten einem „+n“.
+        const shown = list.length > 3 ? list.slice(0, 2) : list;
+        const classes = ['cm-day', key === today ? 'is-today' : '', key.slice(0, 7) !== today.slice(0, 7) ? 'is-other' : ''];
+        cells += `<div class="${classes.filter(Boolean).join(' ')}">
+            <span class="cm-num">${Number(key.slice(8))}</span>
+            ${shown
+              .map(({ ev, first: isFirst }) => {
+                const time = !ev.all_day && isFirst ? `<span class="cm-time">${esc(timeFmt.format(new Date(ev.start)))}</span> ` : '';
+                return `<div class="cm-ev" style="--c:${esc(ev.color)}">${time}${esc(ev.title)}</div>`;
+              })
+              .join('')}
+            ${list.length > shown.length ? `<div class="cm-more">+${list.length - shown.length}</div>` : ''}
+          </div>`;
+      }
+      root.style.setProperty('--weeks', weeks);
+      root.innerHTML = `
+        <div class="cm-head">${esc(monthFmt.format(noon(first)))}</div>
+        <div class="cm-grid">
+          ${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((day) => `<div class="cm-wd">${day}</div>`).join('')}
+          ${cells}
+        </div>`;
+    };
 
     const when = (ev, now, today) => {
       if (ev.all_day) {
@@ -263,6 +321,7 @@
     };
 
     const render = () => {
+      if (month) return renderMonth();
       const now = new Date();
       const today = dayKeyFmt.format(now);
       const visible = events.filter((ev) => {

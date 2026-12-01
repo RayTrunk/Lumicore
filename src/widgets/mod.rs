@@ -178,7 +178,7 @@ pub fn schema(key: &str) -> Value {
         }),
         "calendar" => json!({
             "type": "object",
-            "x-order": ["sources", "urls", "max_events", "days_ahead", "show_location"],
+            "x-order": ["sources", "urls", "view", "max_events", "days_ahead", "show_location"],
             "properties": {
                 "sources": {
                     "type": "array", "title": "Kalender aus Konten", "default": [],
@@ -189,6 +189,12 @@ pub fn schema(key: &str) -> Value {
                     "type": "string", "title": "iCal-Adressen", "default": "",
                     "x-widget": "textarea", "x-secret": true,
                     "description": "Optional: eine .ics-Adresse pro Zeile, z. B. die geheime Adresse eines Google-Kalenders. Jeder Kalender bekommt eine eigene Farbe."
+                },
+                "view": {
+                    "type": "string", "title": "Darstellung", "default": "list",
+                    "enum": ["list", "month"],
+                    "x-enum-labels": ["Terminliste", "Monatsübersicht"],
+                    "description": "Die Monatsübersicht braucht Platz, etwa 7 × 5 Rasterzellen. Anzahl, Zeitraum und Ort gelten nur für die Terminliste."
                 },
                 "max_events": { "type": "integer", "title": "Anzahl Termine", "default": 8, "minimum": 1, "maximum": 30 },
                 "days_ahead": { "type": "integer", "title": "Zeitraum (Tage)", "default": 30, "minimum": 1, "maximum": 365 },

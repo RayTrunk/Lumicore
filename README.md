@@ -67,7 +67,7 @@ chromium --kiosk --noerrdialogs "$(lumicore --kiosk-url default)"
 | --- | --- |
 | `clock` | Läuft im Browser; Zeitzone, 12/24 h, drei Designs |
 | `weather` | Open-Meteo, ohne API-Key; Ortssuche in der Verwaltung |
-| `calendar` | Eine oder mehrere iCal-Adressen, Wiederholungen werden aufgelöst |
+| `calendar` | iCal-Adressen und Kalender aus verbundenen Konten, als Terminliste oder Monatsübersicht |
 | `rest_json` | Beliebige JSON-API per GET, mit Headern, JSON-Pfad und Schwellenwert |
 | `tasks` | Offene Aufgaben oder Einkaufsliste aus verbundenen Konten (CalDAV, Microsoft To Do) |
 | `photos` | Diashow aus Fotos, die in der Verwaltung hochgeladen werden |

@@ -362,6 +362,86 @@ body {
   opacity: 0.5;
 }
 
+/* --------------------------------------------------------- Monatsübersicht */
+
+.cal-month {
+  display: flex;
+  flex-direction: column;
+  /* Die Schrift richtet sich nach der Fläche des Widgets, nicht nach der des Displays. */
+  font-size: calc(min(2.1cqw, 3.3cqh) * min(var(--scale), 1.25));
+}
+
+.cm-head {
+  flex: none;
+  margin-bottom: 0.4em;
+  font-weight: 600;
+}
+
+.cm-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: auto repeat(var(--weeks, 5), minmax(0, 1fr));
+  gap: 0.25em;
+}
+
+.cm-wd {
+  padding-left: 0.3em;
+  font-size: 0.68em;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  opacity: 0.5;
+}
+
+.cm-day {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0.25em 0.3em;
+  border-top: 1px solid color-mix(in srgb, var(--fg) 18%, transparent);
+}
+
+.cm-day.is-other {
+  opacity: 0.35;
+}
+
+.cm-num {
+  display: inline-block;
+  min-width: 1.5em;
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+}
+
+.cm-day.is-today .cm-num {
+  padding: 0 0.35em;
+  border-radius: 1em;
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 700;
+  text-align: center;
+}
+
+.cm-ev {
+  margin-top: 0.15em;
+  padding-left: 0.3em;
+  border-left: 0.22em solid var(--c, var(--accent));
+  font-size: 0.68em;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cm-time {
+  opacity: 0.6;
+}
+
+.cm-more {
+  margin-top: 0.1em;
+  font-size: 0.62em;
+  opacity: 0.5;
+}
+
 /* --------------------------------------------------------------- Aufgaben */
 
 .tasks {

@@ -13,6 +13,8 @@ use super::{read_limited, FetchCtx};
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 /// Obergrenze der Perioden, die für eine Wiederholungsregel durchlaufen werden.
 const MAX_PERIODS: i64 = 20_000;
+/// Obergrenze der Termine, die eine Monatsübersicht an das Display sendet.
+const MAX_MONTH_EVENTS: usize = 500;
 const PALETTE: &[&str] = &[
     "#7dd3fc", "#fca5a5", "#86efac", "#fcd34d", "#c4b5fd", "#f9a8d4", "#fdba74", "#5eead4",
 ];
@@ -23,6 +25,15 @@ pub fn parse_urls(raw: &str) -> Vec<String> {
         .filter(|line| !line.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+/// Zeitraum der Monatsübersicht: sechs Wochen ab dem Montag vor dem Monatsersten.
+fn month_window(now: DateTime<Utc>, tz: Tz) -> (DateTime<Utc>, DateTime<Utc>) {
+    let today = now.with_timezone(&tz).date_naive();
+    let first = today.with_day(1).unwrap_or(today);
+    let monday = first - Duration::days(first.weekday().num_days_from_monday() as i64);
+    let start = resolve(monday.and_time(NaiveTime::MIN), Zone::Floating, tz);
+    (start, start + Duration::days(42))
 }
 
 /// Woher ein Kalender kommt: von einer iCal-Adresse oder aus einem verbundenen Konto.
@@ -50,11 +61,17 @@ pub async fn fetch(ctx: &FetchCtx, cfg: &Value) -> Result<Value> {
     if sources.is_empty() {
         bail!("Kein Kalender ausgewählt");
     }
-    let max_events = cfg["max_events"].as_i64().unwrap_or(8).clamp(1, 30) as usize;
-    let days_ahead = cfg["days_ahead"].as_i64().unwrap_or(30).clamp(1, 365);
-    let from = Utc::now();
-    let to = from + Duration::days(days_ahead);
     let tz = ctx.tz;
+    let now = Utc::now();
+    let (from, to, max_events) = if cfg["view"].as_str() == Some("month") {
+        // Die Monatsübersicht braucht auch die vergangenen Tage des Monats.
+        let (from, to) = month_window(now, tz);
+        (from, to, MAX_MONTH_EVENTS)
+    } else {
+        let max_events = cfg["max_events"].as_i64().unwrap_or(8).clamp(1, 30) as usize;
+        let days_ahead = cfg["days_ahead"].as_i64().unwrap_or(30).clamp(1, 365);
+        (now, now + Duration::days(days_ahead), max_events)
+    };
 
     let mut events: Vec<(Occurrence, usize, Option<String>)> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
@@ -741,6 +758,20 @@ fn occurrences(event: &RawEvent, rule: &Rule, tz: Tz, window_end: DateTime<Utc>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn month_window_starts_on_the_monday_before_the_first() {
+        let tz: Tz = "Europe/Vienna".parse().unwrap();
+        // Der 1. Dezember 2026 ist ein Dienstag: das Raster beginnt am Montag, 30. November.
+        let now = Utc.with_ymd_and_hms(2026, 12, 17, 9, 0, 0).unwrap();
+        let (from, to) = month_window(now, tz);
+        assert_eq!(from.to_rfc3339(), "2026-11-29T23:00:00+00:00");
+        assert_eq!(to - from, Duration::days(42));
+        // Maßgeblich ist der Monat in der globalen Zeitzone: 23:30 UTC am 30. Juni
+        // ist in Wien schon der 1. Juli, ein Mittwoch.
+        let june = Utc.with_ymd_and_hms(2026, 6, 30, 23, 30, 0).unwrap();
+        assert_eq!(month_window(june, tz).0.to_rfc3339(), "2026-06-28T22:00:00+00:00");
+    }
 
     const BERLIN: Tz = chrono_tz::Europe::Berlin;
 
