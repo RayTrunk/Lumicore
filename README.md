@@ -15,6 +15,8 @@ Danach:
 - Verwaltung: `http://<ip>:8080/admin`
 
 Ein leeres Display zeigt einen QR-Code, der direkt zur Verwaltung führt.
+Beim ersten Öffnen fragt die Verwaltung nach Ort, Zeitzone und einer optionalen
+Kalender-Adresse und legt daraus ein Start-Layout mit Uhr, Wetter und Kalender an.
 
 ## Optionen
 
