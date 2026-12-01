@@ -105,6 +105,7 @@ pub async fn geocode(http: &reqwest::Client, query: &str) -> Result<Vec<Value>> 
                 "region": region.join(", "),
                 "latitude": latitude,
                 "longitude": longitude,
+                "timezone": r["timezone"].as_str().unwrap_or(""),
             }))
         })
         .collect())

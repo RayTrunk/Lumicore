@@ -57,9 +57,11 @@
     const el = $('#toast');
     el.textContent = message;
     el.classList.toggle('is-error', isError);
-    el.hidden = false;
+    // Als Popover liegt der Hinweis über geöffneten Dialogen; erneutes Öffnen holt ihn nach vorn.
+    if (el.matches(':popover-open')) el.hidePopover();
+    el.showPopover();
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (el.hidden = true), isError ? 6000 : 2500);
+    toastTimer = setTimeout(() => el.hidePopover(), isError ? 6000 : 2500);
   }
 
   /** Führt eine Aktion aus und zeigt Fehler als Hinweis an. */
@@ -925,6 +927,95 @@
     dialog.close();
   });
 
+  // ------------------------------------------------------ Ersteinrichtung
+
+  const setupDialog = $('#setup-dialog');
+  const setupForm = $('#setup-form');
+  /** Der in der Ortssuche gewählte Treffer; `null`, solange keiner gewählt ist. */
+  let setupPlace = null;
+
+  function showSetupPlace() {
+    $('#setup-place-state').textContent = setupPlace
+      ? `Gewählt: ${[setupPlace.name, setupPlace.region].filter(Boolean).join(', ')}`
+      : 'Leer lassen, wenn kein Wetter gewünscht ist.';
+  }
+
+  function openSetup() {
+    const el = setupForm.elements;
+    const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    el.timezone.value = S.settings.timezone || browserZone || 'UTC';
+    el.units.value = S.settings.units;
+    setupPlace = null;
+    showSetupPlace();
+    setupDialog.showModal();
+  }
+
+  async function searchSetupPlace() {
+    const input = setupForm.elements.place;
+    const results = $('#setup-results');
+    const query = input.value.trim();
+    if (query.length < 2) return;
+    results.innerHTML = '<div class="none">Suche …</div>';
+    const places = await attempt(() => api('GET', `/geocode?q=${encodeURIComponent(query)}`));
+    if (!places) return (results.innerHTML = '');
+    if (!places.length) return (results.innerHTML = '<div class="none">Kein Ort gefunden</div>');
+    results.innerHTML = places
+      .map((p, i) => `<button type="button" data-index="${i}">${esc(p.name)} <span class="region">${esc(p.region)}</span></button>`)
+      .join('');
+    results.onclick = (event) => {
+      const button = event.target.closest('[data-index]');
+      if (!button) return;
+      setupPlace = places[Number(button.dataset.index)];
+      input.value = setupPlace.name;
+      if (setupPlace.timezone) setupForm.elements.timezone.value = setupPlace.timezone;
+      results.innerHTML = '';
+      showSetupPlace();
+    };
+  }
+
+  $('#setup-search').addEventListener('click', searchSetupPlace);
+  setupForm.elements.place.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    searchSetupPlace();
+  });
+  setupForm.elements.place.addEventListener('input', () => {
+    // Ein geänderter Text passt nicht mehr zum gewählten Treffer.
+    if (setupPlace && setupForm.elements.place.value.trim() !== setupPlace.name) {
+      setupPlace = null;
+      showSetupPlace();
+    }
+  });
+
+  async function finishSetup(body, success) {
+    const done = await attempt(() => api('POST', '/setup', body), success);
+    if (!done) return;
+    S.settings = done.settings;
+    setupDialog.close();
+  }
+
+  $('#setup-skip').addEventListener('click', () => finishSetup({ skip: true }));
+
+  setupForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const el = setupForm.elements;
+    if (el.place.value.trim() && !setupPlace) {
+      toast('Bitte den Ort suchen und einen Treffer wählen, oder das Feld leeren.', true);
+      el.place.focus();
+      return;
+    }
+    finishSetup(
+      {
+        display_id: S.display.id,
+        timezone: el.timezone.value.trim(),
+        units: el.units.value,
+        place: setupPlace && { name: setupPlace.name, latitude: setupPlace.latitude, longitude: setupPlace.longitude },
+        calendar_urls: el.calendar.value.trim(),
+      },
+      'Lumicore ist eingerichtet',
+    );
+  });
+
   // ---------------------------------------------------------------- Start
 
   async function init() {
@@ -940,6 +1031,7 @@
     renderPalette();
     const wanted = S.displays.find((d) => d.slug === decodeURIComponent(location.hash.slice(1)));
     selectDisplay((wanted || S.displays[0])?.id);
+    if (!S.settings.setup_done && S.display) openSetup();
   }
 
   init();

@@ -936,8 +936,9 @@ body.admin {
 
 .toast {
   position: fixed;
-  left: 50%;
-  bottom: 22px;
+  inset: auto auto 22px 50%;
+  margin: 0;
+  color: var(--a-text);
   transform: translateX(-50%);
   max-width: calc(100vw - 32px);
   padding: 9px 16px;

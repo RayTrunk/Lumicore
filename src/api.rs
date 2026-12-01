@@ -18,6 +18,7 @@ use crate::models::{Display, LayoutItem, Theme, Widget, FONT_FAMILIES};
 use crate::{db, widgets, AppState};
 
 const PASSWORD_KEY: &str = "admin_password_hash";
+const SETUP_KEY: &str = "setup_done";
 const MAX_REFRESH_SECS: i64 = 7 * 24 * 3600;
 
 pub fn router() -> Router<AppState> {
@@ -32,6 +33,7 @@ pub fn router() -> Router<AppState> {
         .route("/widgets/{id}/refresh", post(refresh_widget))
         .route("/geocode", get(geocode))
         .route("/settings", get(get_settings).put(update_settings))
+        .route("/setup", post(run_setup))
 }
 
 // ------------------------------------------------------------- Anmeldung
@@ -276,6 +278,20 @@ fn find_slot(existing: &[Widget], cols: i64, rows: i64, w: i64, h: i64) -> Optio
     None
 }
 
+/// Sucht einen freien Platz in Standardgröße, notfalls in Mindestgröße oder als einzelne Zelle.
+fn free_slot(existing: &[Widget], cols: i64, rows: i64, kind: &widgets::WidgetKind) -> Option<LayoutItem> {
+    [
+        (kind.default_w.min(cols), kind.default_h.min(rows)),
+        (kind.min_w.min(cols), kind.min_h.min(rows)),
+        (1, 1),
+    ]
+    .iter()
+    .find_map(|&(w, h)| {
+        find_slot(existing, cols, rows, w, h)
+            .map(|(x, y)| LayoutItem { id: 0, grid_x: x, grid_y: y, grid_w: w, grid_h: h })
+    })
+}
+
 fn clean_title(raw: &str) -> AppResult<String> {
     let title = raw.trim();
     if title.chars().count() > 80 {
@@ -301,15 +317,7 @@ async fn create_widget(
     let config = widgets::normalize_config(kind.key, &config).map_err(AppError::BadRequest)?;
 
     let existing = db::list_widgets(&state.pool, display_id).await?;
-    let (cols, rows) = (display.grid_cols, display.theme.grid_rows);
-    let sizes = [
-        (kind.default_w.min(cols), kind.default_h.min(rows)),
-        (kind.min_w.min(cols), kind.min_h.min(rows)),
-        (1, 1),
-    ];
-    let (grid_w, grid_h, (grid_x, grid_y)) = sizes
-        .iter()
-        .find_map(|&(w, h)| find_slot(&existing, cols, rows, w, h).map(|slot| (w, h, slot)))
+    let slot = free_slot(&existing, display.grid_cols, display.theme.grid_rows, kind)
         .ok_or_else(|| AppError::BadRequest("Auf diesem Display ist kein Platz mehr frei".into()))?;
 
     let mut widget = Widget {
@@ -317,10 +325,10 @@ async fn create_widget(
         display_id,
         widget_type: kind.key.to_string(),
         title: clean_title(input.title.as_deref().unwrap_or(""))?,
-        grid_x,
-        grid_y,
-        grid_w,
-        grid_h,
+        grid_x: slot.grid_x,
+        grid_y: slot.grid_y,
+        grid_w: slot.grid_w,
+        grid_h: slot.grid_h,
         config,
         refresh_interval_sec: kind.default_refresh,
         enabled: true,
@@ -441,7 +449,47 @@ async fn settings_json(state: &AppState) -> AppResult<Value> {
         "timezone": db::get_setting(&state.pool, "timezone").await?.unwrap_or_default(),
         "units": db::get_setting(&state.pool, "units").await?.unwrap_or_else(|| "metric".into()),
         "has_password": db::get_setting(&state.pool, PASSWORD_KEY).await?.is_some(),
+        "setup_done": setup_done(state).await?,
     }))
+}
+
+/// Die Ersteinrichtung gilt als erledigt, sobald sie abgeschlossen oder übersprungen
+/// wurde – oder wenn schon Widgets existieren (Installationen von vor dem Assistenten).
+async fn setup_done(state: &AppState) -> AppResult<bool> {
+    Ok(db::get_setting(&state.pool, SETUP_KEY).await?.is_some()
+        || !db::all_widgets(&state.pool).await?.is_empty())
+}
+
+fn clean_timezone(raw: &str) -> AppResult<&str> {
+    let timezone = raw.trim();
+    if timezone.parse::<chrono_tz::Tz>().is_err() {
+        return Err(AppError::BadRequest(format!("Unbekannte Zeitzone „{timezone}“")));
+    }
+    Ok(timezone)
+}
+
+fn clean_units(units: &str) -> AppResult<&str> {
+    if !["metric", "imperial"].contains(&units) {
+        return Err(AppError::BadRequest("Unbekanntes Einheitensystem".into()));
+    }
+    Ok(units)
+}
+
+async fn store_timezone(state: &AppState, timezone: &str) -> AppResult<()> {
+    let changed = db::get_setting(&state.pool, "timezone").await?.as_deref() != Some(timezone);
+    db::set_setting(&state.pool, "timezone", timezone).await?;
+    if changed {
+        // Kalender rechnen ganztägige Termine in der globalen Zeitzone: neu abrufen.
+        for widget in db::all_widgets(&state.pool).await? {
+            if widget.widget_type == "calendar" {
+                state.broker.schedule(&widget);
+            }
+        }
+        for display in db::list_displays(&state.pool).await? {
+            state.broker.publish(Event::Layout { display_id: display.id });
+        }
+    }
+    Ok(())
 }
 
 async fn get_settings(State(state): State<AppState>) -> AppResult<Json<Value>> {
@@ -460,29 +508,11 @@ struct SettingsInput {
 }
 
 async fn update_settings(State(state): State<AppState>, Json(input): Json<SettingsInput>) -> AppResult<Json<Value>> {
-    if let Some(timezone) = input.timezone.as_deref().map(str::trim) {
-        if timezone.parse::<chrono_tz::Tz>().is_err() {
-            return Err(AppError::BadRequest(format!("Unbekannte Zeitzone „{timezone}“")));
-        }
-        let changed = db::get_setting(&state.pool, "timezone").await?.as_deref() != Some(timezone);
-        db::set_setting(&state.pool, "timezone", timezone).await?;
-        if changed {
-            // Kalender rechnen ganztägige Termine in der globalen Zeitzone: neu abrufen.
-            for widget in db::all_widgets(&state.pool).await? {
-                if widget.widget_type == "calendar" {
-                    state.broker.schedule(&widget);
-                }
-            }
-            for display in db::list_displays(&state.pool).await? {
-                state.broker.publish(Event::Layout { display_id: display.id });
-            }
-        }
+    if let Some(timezone) = input.timezone.as_deref() {
+        store_timezone(&state, clean_timezone(timezone)?).await?;
     }
     if let Some(units) = input.units.as_deref() {
-        if !["metric", "imperial"].contains(&units) {
-            return Err(AppError::BadRequest("Unbekanntes Einheitensystem".into()));
-        }
-        db::set_setting(&state.pool, "units", units).await?;
+        db::set_setting(&state.pool, "units", clean_units(units)?).await?;
     }
     if let Some(password) = input.admin_password {
         if password.is_empty() {
@@ -498,4 +528,155 @@ async fn update_settings(State(state): State<AppState>, Json(input): Json<Settin
         }
     }
     Ok(Json(settings_json(&state).await?))
+}
+
+// ------------------------------------------------------- Ersteinrichtung
+
+#[derive(Deserialize)]
+struct SetupPlace {
+    name: String,
+    latitude: f64,
+    longitude: f64,
+}
+
+#[derive(Deserialize)]
+struct SetupInput {
+    /// `true` schließt den Assistenten ab, ohne etwas anzulegen.
+    #[serde(default)]
+    skip: bool,
+    #[serde(default)]
+    display_id: Option<i64>,
+    #[serde(default)]
+    timezone: Option<String>,
+    #[serde(default)]
+    units: Option<String>,
+    /// Ohne Ort entfällt das Wetter-Widget.
+    #[serde(default)]
+    place: Option<SetupPlace>,
+    /// Ohne Adresse entfällt das Kalender-Widget.
+    #[serde(default)]
+    calendar_urls: Option<String>,
+}
+
+/// Wunschplatz eines Start-Widgets: Uhr oben links, Wetter oben rechts, Kalender unten links.
+fn starter_rect(kind: &str, cols: i64, rows: i64) -> LayoutItem {
+    let (grid_x, grid_y, grid_w, grid_h) = match kind {
+        "weather" => (cols - 5, 0, 5, 3),
+        "calendar" => (0, rows - 4, 5, 4),
+        _ => (0, 0, 6, 3),
+    };
+    LayoutItem { id: 0, grid_x, grid_y, grid_w, grid_h }.clamped(cols, rows)
+}
+
+/// Übernimmt Zeitzone und Einheiten und legt ein Start-Layout aus Uhr, Wetter und Kalender an.
+async fn run_setup(State(state): State<AppState>, Json(input): Json<SetupInput>) -> AppResult<Json<Value>> {
+    if input.skip {
+        db::set_setting(&state.pool, SETUP_KEY, "1").await?;
+        return Ok(Json(json!({ "settings": settings_json(&state).await?, "widgets": 0 })));
+    }
+
+    // Erst alles prüfen, dann schreiben: ein Fehler soll keine halbe Einrichtung hinterlassen.
+    let display = match input.display_id {
+        Some(id) => require_display(&state, id).await?,
+        None => db::list_displays(&state.pool)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| AppError::NotFound("Display nicht gefunden".into()))?,
+    };
+    let timezone = clean_timezone(input.timezone.as_deref().unwrap_or("UTC"))?;
+    let units = clean_units(input.units.as_deref().unwrap_or("metric"))?;
+
+    let mut starters = vec![("clock", json!({}))];
+    if let Some(place) = &input.place {
+        let name = place.name.trim();
+        if name.is_empty() || !place.latitude.is_finite() || !place.longitude.is_finite() {
+            return Err(AppError::BadRequest("Der gewählte Ort ist unvollständig".into()));
+        }
+        starters.push((
+            "weather",
+            json!({
+                "location": name,
+                "latitude": place.latitude,
+                "longitude": place.longitude,
+                "units": if units == "imperial" { "fahrenheit" } else { "celsius" },
+            }),
+        ));
+    }
+    let urls = input.calendar_urls.as_deref().unwrap_or("").trim();
+    if !urls.is_empty() {
+        starters.push(("calendar", json!({ "urls": urls })));
+    }
+    let mut planned = Vec::new();
+    for (key, config) in starters {
+        let kind = widgets::kind(key).ok_or_else(|| AppError::BadRequest(format!("Unbekannter Widget-Typ „{key}“")))?;
+        let config = widgets::normalize_config(key, &config).map_err(AppError::BadRequest)?;
+        planned.push((kind, config));
+    }
+
+    store_timezone(&state, timezone).await?;
+    db::set_setting(&state.pool, "units", units).await?;
+
+    let (cols, rows) = (display.grid_cols, display.theme.grid_rows);
+    let mut existing = db::list_widgets(&state.pool, display.id).await?;
+    let mut created = 0;
+    for (kind, config) in planned {
+        let wanted = starter_rect(kind.key, cols, rows);
+        let slot = if existing.iter().any(|other| other.layout().overlaps(&wanted)) {
+            free_slot(&existing, cols, rows, kind)
+        } else {
+            Some(wanted)
+        };
+        // Ist das Display schon voll, bleibt dieses Widget weg; der Rest wird trotzdem angelegt.
+        let Some(slot) = slot else { continue };
+        let mut widget = Widget {
+            id: 0,
+            display_id: display.id,
+            widget_type: kind.key.to_string(),
+            title: String::new(),
+            grid_x: slot.grid_x,
+            grid_y: slot.grid_y,
+            grid_w: slot.grid_w,
+            grid_h: slot.grid_h,
+            config,
+            refresh_interval_sec: kind.default_refresh,
+            enabled: true,
+        };
+        widget.id = db::insert_widget(&state.pool, &widget).await?;
+        state.broker.schedule(&widget);
+        existing.push(widget);
+        created += 1;
+    }
+
+    db::set_setting(&state.pool, SETUP_KEY, "1").await?;
+    state.broker.publish(Event::Layout { display_id: display.id });
+    Ok(Json(json!({ "settings": settings_json(&state).await?, "widgets": created })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starter_layout_does_not_overlap_on_default_grid() {
+        let rects: Vec<LayoutItem> = ["clock", "weather", "calendar"]
+            .iter()
+            .map(|kind| starter_rect(kind, 12, 8))
+            .collect();
+        for (i, a) in rects.iter().enumerate() {
+            for b in &rects[i + 1..] {
+                assert!(!a.overlaps(b), "{a:?} überlappt {b:?}");
+            }
+        }
+        assert_eq!(rects[1].grid_x + rects[1].grid_w, 12);
+        assert_eq!(rects[2].grid_y + rects[2].grid_h, 8);
+    }
+
+    #[test]
+    fn starter_layout_stays_inside_small_grids() {
+        for kind in ["clock", "weather", "calendar"] {
+            let rect = starter_rect(kind, 12, 2);
+            assert!(rect.grid_y >= 0 && rect.grid_y + rect.grid_h <= 2, "{rect:?}");
+        }
+    }
 }

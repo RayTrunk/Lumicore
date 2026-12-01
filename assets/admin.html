@@ -71,7 +71,44 @@
     </div>
   </dialog>
 
-  <div id="toast" class="toast" role="status" hidden></div>
+  <dialog id="setup-dialog" class="dialog" aria-labelledby="setup-title">
+    <form id="setup-form" method="dialog">
+      <h2 id="setup-title">Willkommen bei Lumicore</h2>
+      <p class="muted">Drei Angaben, dann steht ein erstes Layout mit Uhr, Wetter und Kalender. Alles lässt sich später ändern.</p>
+      <div class="field">
+        <span id="setup-place-label">Ort für das Wetter</span>
+        <div class="inline">
+          <input name="place" autocomplete="off" placeholder="z. B. Wien" aria-labelledby="setup-place-label" aria-describedby="setup-place-state">
+          <button class="btn" type="button" id="setup-search">Suchen</button>
+        </div>
+        <div class="results" id="setup-results" aria-live="polite"></div>
+        <small id="setup-place-state">Leer lassen, wenn kein Wetter gewünscht ist.</small>
+      </div>
+      <label class="field">
+        <span>Zeitzone</span>
+        <input name="timezone" list="timezones" autocomplete="off" required>
+        <small>Wird beim Wählen eines Ortes übernommen.</small>
+      </label>
+      <label class="field">
+        <span>Einheiten</span>
+        <select name="units">
+          <option value="metric">Metrisch (°C, km/h)</option>
+          <option value="imperial">Imperial (°F, mph)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Kalender-Adresse (optional)</span>
+        <input name="calendar" type="url" inputmode="url" autocomplete="off" placeholder="https://…/kalender.ics">
+        <small>Die geheime iCal-Adresse aus Google, iCloud, Nextcloud oder Exchange. Weitere Kalender lassen sich später ergänzen.</small>
+      </label>
+      <div class="actions">
+        <button class="btn" type="button" id="setup-skip">Überspringen</button>
+        <button class="btn primary" type="submit">Einrichten</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" popover="manual"></div>
 
   <script src="/assets/app.js"></script>
   <script src="/assets/admin.js"></script>
