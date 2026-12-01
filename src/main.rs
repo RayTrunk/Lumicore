@@ -1,4 +1,5 @@
 mod api;
+mod backup;
 mod broker;
 mod db;
 mod error;

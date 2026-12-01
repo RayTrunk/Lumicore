@@ -927,6 +927,56 @@
     dialog.close();
   });
 
+  // ------------------------------------------------------------ Sicherung
+
+  const importDialog = $('#import-dialog');
+  const importFile = $('#import-file');
+  /** Die gelesene, noch nicht eingespielte Sicherung. */
+  let importBackup = null;
+
+  $('#import-pick').addEventListener('click', () => importFile.click());
+
+  importFile.addEventListener('change', async () => {
+    const file = importFile.files[0];
+    // Zurücksetzen, damit dieselbe Datei erneut gewählt werden kann.
+    importFile.value = '';
+    if (!file) return;
+    let backup;
+    try {
+      backup = JSON.parse(await file.text());
+    } catch {
+      backup = null;
+    }
+    if (backup?.format !== 'lumicore-backup' || !Array.isArray(backup.displays)) {
+      toast('Die Datei ist keine Lumicore-Sicherung.', true);
+      return;
+    }
+    importBackup = backup;
+    const displays = backup.displays.length;
+    const widgets = backup.displays.reduce((sum, d) => sum + (Array.isArray(d.widgets) ? d.widgets.length : 0), 0);
+    const date = new Date(backup.exported_at);
+    const when = Number.isNaN(date.getTime())
+      ? ''
+      : ` vom ${date.toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}`;
+    $('#import-summary').textContent =
+      `Die Sicherung${when} enthält ${displays} ${displays === 1 ? 'Display' : 'Displays'} und ` +
+      `${widgets} ${widgets === 1 ? 'Widget' : 'Widgets'}. Sie ersetzt alle vorhandenen Displays, ` +
+      'Widgets und Einstellungen. Das Admin-Passwort bleibt, wie es ist.';
+    importDialog.showModal();
+  });
+
+  importDialog.addEventListener('click', async (event) => {
+    const choice = event.target.closest('[data-choice]')?.dataset.choice;
+    if (!choice) return;
+    if (choice === 'cancel') return importDialog.close();
+    const done = await attempt(() => api('POST', '/import', importBackup));
+    if (!done) return;
+    // Alle IDs sind neu vergeben: die Verwaltung von Grund auf neu laden.
+    setDirty(false);
+    history.replaceState(null, '', location.pathname);
+    location.reload();
+  });
+
   // ------------------------------------------------------ Ersteinrichtung
 
   const setupDialog = $('#setup-dialog');

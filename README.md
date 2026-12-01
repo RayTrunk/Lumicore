@@ -48,6 +48,13 @@ Der Browser spricht nie mit Drittanbietern. Der Server ruft alle Quellen ab, spe
 letzten gültigen Stand in SQLite und sendet Änderungen per WebSocket an die Displays.
 Fällt eine Quelle aus, bleibt der letzte Stand sichtbar.
 
+## Sicherung
+
+Unter „Einstellungen“ lässt sich die gesamte Konfiguration als JSON-Datei exportieren
+und wieder importieren (`GET /api/export`, `POST /api/import`). Ein Import ersetzt alle
+Displays, Widgets und Einstellungen; verbundene Displays laden sich danach neu. Die Datei
+enthält Kalender-Adressen und Zugangsdaten der Widgets, aber nicht das Admin-Passwort.
+
 ## Sicherheit
 
 Die Verwaltung ist ohne Passwort für jeden im Netzwerk offen. Ein Passwort lässt sich unter

@@ -54,6 +54,15 @@
         <input name="remove_password" type="checkbox">
         <span>Passwortschutz entfernen</span>
       </label>
+      <fieldset class="layout">
+        <legend>Sicherung</legend>
+        <small>Enthält alle Displays, Widgets und Einstellungen samt Kalender-Adressen und Zugangsdaten der Widgets, aber nicht das Admin-Passwort. Die Datei gehört deshalb an einen sicheren Ort.</small>
+        <div class="actions">
+          <a class="btn" href="/api/export" download>Exportieren</a>
+          <button class="btn" type="button" id="import-pick">Importieren …</button>
+          <input type="file" id="import-file" accept="application/json,.json" hidden>
+        </div>
+      </fieldset>
       <div class="actions">
         <button class="btn primary" type="submit" value="save">Speichern</button>
         <button class="btn" type="button" id="settings-cancel">Abbrechen</button>
@@ -68,6 +77,15 @@
       <button class="btn" type="button" data-choice="cancel">Abbrechen</button>
       <button class="btn danger" type="button" data-choice="discard">Verwerfen</button>
       <button class="btn primary" type="button" data-choice="save" autofocus>Speichern</button>
+    </div>
+  </dialog>
+
+  <dialog id="import-dialog" class="dialog" aria-labelledby="import-title">
+    <h2 id="import-title">Sicherung einspielen?</h2>
+    <p class="muted" id="import-summary"></p>
+    <div class="actions">
+      <button class="btn" type="button" data-choice="cancel" autofocus>Abbrechen</button>
+      <button class="btn danger" type="button" data-choice="replace">Alles ersetzen</button>
     </div>
   </dialog>
 

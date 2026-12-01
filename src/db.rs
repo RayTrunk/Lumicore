@@ -249,3 +249,56 @@ pub async fn delete_setting(pool: &SqlitePool, key: &str) -> sqlx::Result<()> {
     sqlx::query("DELETE FROM app_settings WHERE key = ?").bind(key).execute(pool).await?;
     Ok(())
 }
+
+// --------------------------------------------------------------- Sicherung
+
+/// Ersetzt alle Displays und Widgets sowie Zeitzone und Einheiten in einer Transaktion.
+/// Das Admin-Passwort bleibt unberührt. Die Sicherung muss bereits geprüft sein.
+pub async fn replace_all(pool: &SqlitePool, backup: &crate::backup::Backup) -> sqlx::Result<()> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM widget_cache").execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM widgets").execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM displays").execute(&mut *tx).await?;
+    for display in &backup.displays {
+        let display_id = sqlx::query("INSERT INTO displays (slug, name, theme) VALUES (?, ?, ?)")
+            .bind(&display.slug)
+            .bind(&display.name)
+            .bind(theme_json(&display.theme))
+            .execute(&mut *tx)
+            .await?
+            .last_insert_rowid();
+        for widget in &display.widgets {
+            sqlx::query(
+                "INSERT INTO widgets (display_id, widget_type, title, grid_x, grid_y, grid_w, grid_h, \
+                 config, refresh_interval_sec, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(display_id)
+            .bind(&widget.widget_type)
+            .bind(&widget.title)
+            .bind(widget.grid_x)
+            .bind(widget.grid_y)
+            .bind(widget.grid_w)
+            .bind(widget.grid_h)
+            .bind(widget.config.to_string())
+            .bind(widget.refresh_interval_sec)
+            .bind(widget.enabled)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    for (key, value) in [
+        ("timezone", backup.settings.timezone.as_str()),
+        ("units", backup.settings.units.as_str()),
+        ("setup_done", "1"),
+    ] {
+        sqlx::query(
+            "INSERT INTO app_settings (key, value) VALUES (?, ?) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(key)
+        .bind(value)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}

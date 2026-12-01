@@ -19,7 +19,7 @@ use crate::{db, widgets, AppState};
 
 const PASSWORD_KEY: &str = "admin_password_hash";
 const SETUP_KEY: &str = "setup_done";
-const MAX_REFRESH_SECS: i64 = 7 * 24 * 3600;
+pub(crate) const MAX_REFRESH_SECS: i64 = 7 * 24 * 3600;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -34,6 +34,8 @@ pub fn router() -> Router<AppState> {
         .route("/geocode", get(geocode))
         .route("/settings", get(get_settings).put(update_settings))
         .route("/setup", post(run_setup))
+        .route("/export", get(crate::backup::export))
+        .route("/import", post(crate::backup::import))
 }
 
 // ------------------------------------------------------------- Anmeldung
@@ -126,7 +128,7 @@ struct DisplayInput {
     theme: Option<Theme>,
 }
 
-fn clean_slug(raw: &str) -> AppResult<String> {
+pub(crate) fn clean_slug(raw: &str) -> AppResult<String> {
     let slug = raw.trim().to_lowercase();
     let valid = !slug.is_empty()
         && slug.len() <= 40
@@ -142,7 +144,7 @@ fn clean_slug(raw: &str) -> AppResult<String> {
     }
 }
 
-fn clean_name(raw: &str) -> AppResult<String> {
+pub(crate) fn clean_name(raw: &str) -> AppResult<String> {
     let name = raw.trim();
     if name.is_empty() || name.chars().count() > 80 {
         return Err(AppError::BadRequest("Der Name muss 1 bis 80 Zeichen lang sein".into()));
@@ -292,7 +294,7 @@ fn free_slot(existing: &[Widget], cols: i64, rows: i64, kind: &widgets::WidgetKi
     })
 }
 
-fn clean_title(raw: &str) -> AppResult<String> {
+pub(crate) fn clean_title(raw: &str) -> AppResult<String> {
     let title = raw.trim();
     if title.chars().count() > 80 {
         return Err(AppError::BadRequest("Der Titel darf höchstens 80 Zeichen lang sein".into()));
@@ -460,7 +462,7 @@ async fn setup_done(state: &AppState) -> AppResult<bool> {
         || !db::all_widgets(&state.pool).await?.is_empty())
 }
 
-fn clean_timezone(raw: &str) -> AppResult<&str> {
+pub(crate) fn clean_timezone(raw: &str) -> AppResult<&str> {
     let timezone = raw.trim();
     if timezone.parse::<chrono_tz::Tz>().is_err() {
         return Err(AppError::BadRequest(format!("Unbekannte Zeitzone „{timezone}“")));
@@ -468,7 +470,7 @@ fn clean_timezone(raw: &str) -> AppResult<&str> {
     Ok(timezone)
 }
 
-fn clean_units(units: &str) -> AppResult<&str> {
+pub(crate) fn clean_units(units: &str) -> AppResult<&str> {
     if !["metric", "imperial"].contains(&units) {
         return Err(AppError::BadRequest("Unbekanntes Einheitensystem".into()));
     }
