@@ -9,6 +9,8 @@
     meta: null,
     settings: null,
     displays: [],
+    /** Verbundene Konten (CalDAV, Microsoft), ohne Zugangsdaten. */
+    accounts: [],
     display: null,
     widgets: [],
     selected: null,
@@ -713,6 +715,16 @@
       return field(spec.title, `<input type="number" name="${name}" value="${esc(current)}" step="${step}"${min}${max}>`, help);
     }
     switch (spec['x-widget']) {
+      case 'calendars':
+        // Die Auswahl steckt als JSON in einem versteckten Feld und wird mit dem Formular gespeichert.
+        return `<div class="field">
+            <span>${esc(spec.title)}</span>
+            <input type="hidden" name="${name}" value="${esc(JSON.stringify(Array.isArray(current) ? current : []))}">
+            <ul class="picked" id="source-list"></ul>
+            <select id="source-account" data-live aria-label="Kalender aus einem Konto hinzufügen"></select>
+            <div class="results" id="source-results"></div>
+            ${help ? `<small>${esc(help)}</small>` : ''}
+          </div>`;
       case 'photos':
         // Fotos werden sofort übernommen (data-live) und zählen nicht als ungespeicherte Änderung.
         return `<div class="field" data-live>
@@ -838,6 +850,84 @@
     draw();
   }
 
+  /** Liest eine als JSON in einem versteckten Feld abgelegte Liste. */
+  function readList(input) {
+    try {
+      const list = JSON.parse(input.value);
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Verdrahtet die Kalender-Auswahl aus verbundenen Konten im Formular eines Kalender-Widgets. */
+  function bindSources(form) {
+    const input = form.elements['cfg.sources'];
+    if (!input) return;
+    const list = $('#source-list');
+    const select = $('#source-account');
+    const results = $('#source-results');
+    const accountName = (id) => S.accounts.find((a) => a.id === id)?.name || 'entferntes Konto';
+
+    const draw = () => {
+      list.innerHTML = readList(input)
+        .map(
+          (s, i) => `<li>
+              <span>${esc(s.name || 'Kalender')}<small>${esc(accountName(s.account))}</small></span>
+              <button type="button" data-index="${i}" aria-label="${esc(s.name || 'Kalender')} entfernen">×</button>
+            </li>`,
+        )
+        .join('');
+    };
+    const write = (sources) => {
+      input.value = JSON.stringify(sources);
+      draw();
+      setDirty(true);
+    };
+
+    select.innerHTML =
+      `<option value="">${S.accounts.length ? 'Kalender aus Konto hinzufügen …' : 'Noch kein Konto verbunden'}</option>` +
+      S.accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
+    select.disabled = !S.accounts.length;
+
+    select.addEventListener('change', async () => {
+      const account = select.value;
+      results.innerHTML = '';
+      if (!account) return;
+      results.innerHTML = '<div class="none">Kalender werden geladen …</div>';
+      const calendars = await attempt(() => api('GET', `/accounts/${account}/calendars`));
+      if (select.value !== account) return;
+      if (!calendars) return (results.innerHTML = '');
+      const offer = () => {
+        const picked = readList(input);
+        const open = calendars
+          .map((c, i) => [c, i])
+          .filter(([c]) => !picked.some((s) => s.account === account && s.calendar === c.id));
+        results.innerHTML = open.length
+          ? open.map(([c, i]) => `<button type="button" data-index="${i}">${esc(c.name)}</button>`).join('')
+          : `<div class="none">${calendars.length ? 'Alle Kalender dieses Kontos sind ausgewählt.' : 'Dieses Konto hat keine Kalender.'}</div>`;
+      };
+      results.onclick = (event) => {
+        const button = event.target.closest('[data-index]');
+        if (!button) return;
+        const chosen = calendars[Number(button.dataset.index)];
+        write([...readList(input), { account, calendar: chosen.id, name: chosen.name }]);
+        offer();
+      };
+      offer();
+    });
+
+    list.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-index]');
+      if (!button) return;
+      write(readList(input).filter((_, i) => i !== Number(button.dataset.index)));
+      // Ein entfernter Kalender soll in der offenen Auswahl wieder auftauchen.
+      if (select.value) select.dispatchEvent(new Event('change'));
+    });
+
+    draw();
+  }
+
   function readConfig(form, schema) {
     const config = {};
     for (const [key, spec] of Object.entries(schema.properties)) {
@@ -845,6 +935,7 @@
       if (!input) continue;
       if (spec.type === 'boolean') config[key] = input.checked;
       else if (spec.type === 'integer' || spec.type === 'number') config[key] = input.value === '' ? null : Number(input.value);
+      else if (spec.type === 'array') config[key] = readList(input);
       else config[key] = input.value;
     }
     return config;
@@ -968,6 +1059,7 @@
     });
 
     bindPhotos(widget.id);
+    bindSources(form);
 
     // Ortssuche des Wetter-Widgets
     const geoInput = form.querySelector('[data-geocode]');
@@ -1033,6 +1125,147 @@
     if (!saved) return;
     S.settings = saved;
     dialog.close();
+  });
+
+  // --------------------------------------------------------------- Konten
+
+  const accountsDialog = $('#accounts-dialog');
+  const caldavForm = $('#caldav-form');
+  const msForm = $('#ms-form');
+  const KIND_LABELS = { caldav: 'CalDAV', microsoft: 'Microsoft' };
+  /** Kennung der laufenden Microsoft-Anmeldung; ein neuer Wert beendet das alte Nachfragen. */
+  let msAttempt = 0;
+
+  async function loadAccounts() {
+    const accounts = await attempt(() => api('GET', '/accounts'));
+    if (accounts) S.accounts = accounts;
+  }
+
+  function renderAccounts() {
+    $('#account-list').innerHTML = S.accounts.length
+      ? S.accounts
+          .map(
+            (a) => `<li>
+                <span><strong>${esc(a.name)}</strong><small>${esc(KIND_LABELS[a.kind] || a.kind)} · ${esc(a.detail)}</small></span>
+                <button class="btn danger" type="button" data-remove="${esc(a.id)}" aria-label="Konto ${esc(a.name)} entfernen">Entfernen</button>
+              </li>`,
+          )
+          .join('')
+      : '<li class="none">Noch kein Konto verbunden.</li>';
+  }
+
+  /** Nach einer Änderung an den Konten: Liste neu zeichnen und ein offenes Kalender-Formular auffrischen. */
+  async function accountsChanged() {
+    await loadAccounts();
+    renderAccounts();
+    if (!S.dirty && $('#source-account')) renderPanel();
+  }
+
+  function applyCaldavPreset() {
+    const icloud = caldavForm.elements.preset.value === 'icloud';
+    $('#caldav-url-row').hidden = icloud;
+    caldavForm.elements.url.required = !icloud;
+    $('#caldav-user-help').textContent = icloud ? 'Die E-Mail-Adresse der Apple-ID.' : '';
+    $('#caldav-pass-help').textContent = icloud
+      ? 'Ein app-spezifisches Passwort, nicht das Passwort der Apple-ID. Es lässt sich unter account.apple.com bei „Anmeldung und Sicherheit“ erzeugen.'
+      : 'Wenn der Server App-Passwörter anbietet, am besten ein eigenes für Lumicore anlegen.';
+  }
+  caldavForm.elements.preset.addEventListener('change', applyCaldavPreset);
+
+  $('#open-accounts').addEventListener('click', async () => {
+    const tenant = msForm.elements.tenant;
+    const stored = S.settings.ms_tenant || 'common';
+    // Eine eigene Verzeichnis-ID steht nicht in der Auswahl und wird ergänzt.
+    if (![...tenant.options].some((o) => o.value === stored)) tenant.add(new Option(`Verzeichnis ${stored}`, stored));
+    tenant.value = stored;
+    msForm.elements.client_id.value = S.settings.ms_client_id || '';
+    applyCaldavPreset();
+    renderAccounts();
+    accountsDialog.showModal();
+    await accountsChanged();
+  });
+
+  $('#accounts-close').addEventListener('click', () => accountsDialog.close());
+  accountsDialog.addEventListener('close', () => {
+    msAttempt++;
+    $('#ms-code').hidden = true;
+  });
+
+  $('#account-list').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-remove]');
+    if (!button) return;
+    const account = S.accounts.find((a) => a.id === button.dataset.remove);
+    if (!confirm(`Konto „${account?.name}“ entfernen? Seine Kalender verschwinden aus allen Widgets.`)) return;
+    const done = await attempt(async () => {
+      await api('DELETE', `/accounts/${button.dataset.remove}`);
+      return true;
+    }, 'Konto entfernt');
+    if (done) await accountsChanged();
+  });
+
+  caldavForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const el = caldavForm.elements;
+    const submit = caldavForm.querySelector('[type="submit"]');
+    submit.disabled = true;
+    const result = await attempt(() =>
+      api('POST', '/accounts/caldav', {
+        name: el.name.value,
+        url: el.preset.value === 'icloud' ? 'https://caldav.icloud.com' : el.url.value.trim(),
+        username: el.username.value.trim(),
+        password: el.password.value,
+      }),
+    );
+    submit.disabled = false;
+    if (!result) return;
+    const n = result.calendars.length;
+    toast(`Konto verbunden, ${n === 1 ? '1 Kalender' : `${n} Kalender`} gefunden`);
+    caldavForm.reset();
+    applyCaldavPreset();
+    $('#caldav-fold').open = false;
+    await accountsChanged();
+  });
+
+  msForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const el = msForm.elements;
+    const box = $('#ms-code');
+    const submit = msForm.querySelector('[type="submit"]');
+    const attemptId = ++msAttempt;
+    submit.disabled = true;
+    const started = await attempt(() =>
+      api('POST', '/accounts/microsoft/start', { client_id: el.client_id.value.trim(), tenant: el.tenant.value }),
+    );
+    submit.disabled = false;
+    if (!started || attemptId !== msAttempt) return;
+    S.settings.ms_client_id = el.client_id.value.trim();
+    S.settings.ms_tenant = el.tenant.value;
+
+    box.hidden = false;
+    box.innerHTML = `
+      <p>Öffne am Telefon oder Rechner diese Seite und gib den Code ein:</p>
+      <p><a href="${esc(started.verification_uri)}" target="_blank" rel="noopener">${esc(started.verification_uri)}</a></p>
+      <p class="code">${esc(started.user_code)}</p>
+      <p class="muted">Lumicore wartet auf die Bestätigung. Der Code gilt ${Math.round(started.expires_in / 60)} Minuten.</p>`;
+
+    // Im vorgegebenen Takt nachfragen, bis bestätigt, abgelehnt oder der Dialog geschlossen ist.
+    while (attemptId === msAttempt) {
+      await new Promise((resolve) => setTimeout(resolve, started.interval * 1000));
+      if (attemptId !== msAttempt) return;
+      const result = await attempt(() => api('POST', '/accounts/microsoft/poll', { pending: started.pending }));
+      if (attemptId !== msAttempt) return;
+      if (!result) {
+        box.hidden = true;
+        return;
+      }
+      if (result.status === 'done') {
+        box.hidden = true;
+        $('#ms-fold').open = false;
+        toast(`Konto verbunden: ${result.account.name}`);
+        await accountsChanged();
+        return;
+      }
+    }
   });
 
   // ------------------------------------------------------------ Sicherung
@@ -1172,6 +1405,7 @@
     try {
       [S.meta, S.settings] = await Promise.all([api('GET', '/meta'), api('GET', '/settings')]);
       await loadDisplays();
+      S.accounts = await api('GET', '/accounts');
     } catch (error) {
       panel.innerHTML = `<h2>Verwaltung nicht erreichbar</h2><p class="muted">${esc(error.message)}</p>`;
       return;

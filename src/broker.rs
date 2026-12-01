@@ -128,6 +128,7 @@ impl DataBroker {
     pub async fn refresh(&self, widget: &Widget) -> bool {
         let ctx = FetchCtx {
             http: self.http.clone(),
+            pool: self.pool.clone(),
             tz: self.timezone().await,
         };
         let fetch = widgets::fetch(&ctx, &widget.widget_type, &widget.config);

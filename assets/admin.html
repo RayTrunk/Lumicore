@@ -14,6 +14,7 @@
     <button id="add-display" class="btn ghost" type="button">+ Display</button>
     <span class="spacer"></span>
     <a id="open-display" class="btn ghost" target="_blank" rel="noopener">Display öffnen</a>
+    <button id="open-accounts" class="btn ghost" type="button">Konten</button>
     <button id="open-settings" class="btn ghost" type="button">Einstellungen</button>
   </header>
 
@@ -56,7 +57,7 @@
       </label>
       <fieldset class="layout">
         <legend>Sicherung</legend>
-        <small>Enthält alle Displays, Widgets, Fotos und Einstellungen samt Kalender-Adressen und Zugangsdaten der Widgets, aber nicht das Admin-Passwort. Die Datei gehört deshalb an einen sicheren Ort.</small>
+        <small>Enthält alle Displays, Widgets, Fotos, Konten und Einstellungen samt Kalender-Adressen, Passwörtern und Token, aber nicht das Admin-Passwort. Die Datei gehört deshalb an einen sicheren Ort.</small>
         <div class="actions">
           <a class="btn" href="/api/export" download>Exportieren</a>
           <button class="btn" type="button" id="import-pick">Importieren …</button>
@@ -77,6 +78,73 @@
       <button class="btn" type="button" data-choice="cancel">Abbrechen</button>
       <button class="btn danger" type="button" data-choice="discard">Verwerfen</button>
       <button class="btn primary" type="button" data-choice="save" autofocus>Speichern</button>
+    </div>
+  </dialog>
+
+  <dialog id="accounts-dialog" class="dialog wide" aria-labelledby="accounts-title">
+    <h2 id="accounts-title">Konten</h2>
+    <p class="muted">Ein Konto wird einmal verbunden. Danach lassen sich seine Kalender in jedem Kalender-Widget auswählen.</p>
+    <ul id="account-list" class="account-list"></ul>
+
+    <details class="fold" id="caldav-fold">
+      <summary>iCloud oder anderen CalDAV-Server verbinden</summary>
+      <form id="caldav-form">
+        <label class="field">
+          <span>Anbieter</span>
+          <select name="preset">
+            <option value="icloud">iCloud</option>
+            <option value="other">Anderer Server (Nextcloud, Fastmail …)</option>
+          </select>
+        </label>
+        <label class="field" id="caldav-url-row" hidden>
+          <span>Server-Adresse</span>
+          <input name="url" type="url" inputmode="url" autocomplete="off" placeholder="https://cloud.example.org/remote.php/dav">
+        </label>
+        <label class="field">
+          <span>Benutzername</span>
+          <input name="username" autocomplete="off" autocapitalize="none" required>
+          <small id="caldav-user-help"></small>
+        </label>
+        <label class="field">
+          <span>Passwort</span>
+          <input name="password" type="password" autocomplete="new-password" required>
+          <small id="caldav-pass-help"></small>
+        </label>
+        <label class="field">
+          <span>Name (optional)</span>
+          <input name="name" maxlength="80" autocomplete="off" placeholder="z. B. Familie">
+        </label>
+        <div class="actions">
+          <button class="btn primary" type="submit">Verbinden</button>
+        </div>
+      </form>
+    </details>
+
+    <details class="fold" id="ms-fold">
+      <summary>Microsoft 365 oder Outlook verbinden</summary>
+      <form id="ms-form">
+        <label class="field">
+          <span>Anwendungs-ID</span>
+          <input name="client_id" autocomplete="off" autocapitalize="none" required placeholder="00000000-0000-0000-0000-000000000000">
+          <small>Die ID einer eigenen App-Registrierung bei Microsoft Entra. Dort muss „Öffentliche Clientflows zulassen“ aktiviert sein, und die App braucht die delegierten Berechtigungen Calendars.Read und User.Read. Die README beschreibt die Schritte.</small>
+        </label>
+        <label class="field">
+          <span>Kontotyp</span>
+          <select name="tenant">
+            <option value="common">Privat-, Firmen- und Schulkonten</option>
+            <option value="consumers">Nur private Konten (Outlook.com)</option>
+            <option value="organizations">Nur Firmen- und Schulkonten</option>
+          </select>
+        </label>
+        <div class="actions">
+          <button class="btn primary" type="submit">Code anfordern</button>
+        </div>
+        <div class="code-box" id="ms-code" role="status" hidden></div>
+      </form>
+    </details>
+
+    <div class="actions">
+      <button class="btn" type="button" id="accounts-close">Schließen</button>
     </div>
   </dialog>
 

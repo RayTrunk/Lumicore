@@ -10,6 +10,8 @@ use crate::models::is_hex_color;
 /// Alles, was ein Widget für einen Datenabruf braucht.
 pub struct FetchCtx {
     pub http: reqwest::Client,
+    /// Für Widgets, die Daten aus verbundenen Konten lesen.
+    pub pool: sqlx::SqlitePool,
     /// Globale Zeitzone, in der Termine ohne eigene Zeitzone interpretiert werden.
     pub tz: chrono_tz::Tz,
 }
@@ -163,12 +165,17 @@ pub fn schema(key: &str) -> Value {
         }),
         "calendar" => json!({
             "type": "object",
-            "x-order": ["urls", "max_events", "days_ahead", "show_location"],
+            "x-order": ["sources", "urls", "max_events", "days_ahead", "show_location"],
             "properties": {
+                "sources": {
+                    "type": "array", "title": "Kalender aus Konten", "default": [],
+                    "x-widget": "calendars", "x-secret": true,
+                    "description": "Konten für iCloud, Nextcloud oder Microsoft 365 lassen sich oben unter „Konten“ verbinden."
+                },
                 "urls": {
                     "type": "string", "title": "iCal-Adressen", "default": "",
                     "x-widget": "textarea", "x-secret": true,
-                    "description": "Eine .ics-Adresse pro Zeile (Google, iCloud, Nextcloud, Exchange). Jeder Kalender bekommt eine eigene Farbe."
+                    "description": "Optional: eine .ics-Adresse pro Zeile, z. B. die geheime Adresse eines Google-Kalenders. Jeder Kalender bekommt eine eigene Farbe."
                 },
                 "max_events": { "type": "integer", "title": "Anzahl Termine", "default": 8, "minimum": 1, "maximum": 30 },
                 "days_ahead": { "type": "integer", "title": "Zeitraum (Tage)", "default": 30, "minimum": 1, "maximum": 365 },
@@ -297,7 +304,27 @@ pub fn normalize_config(key: &str, input: &Value) -> Result<Value, String> {
                 Value::String(s) => s == "true",
                 _ => default.as_bool().unwrap_or(false),
             }),
-            // Listen gibt es bisher nur als Fotoliste: Namen hochgeladener Dateien.
+            // Liste der Kalender, die ein Kalender-Widget aus verbundenen Konten zeigt.
+            "array" if spec["x-widget"] == "calendars" => {
+                let mut sources: Vec<Value> = Vec::new();
+                for item in raw.as_array().map(Vec::as_slice).unwrap_or_default() {
+                    let account = item["account"].as_str().unwrap_or("");
+                    let calendar = item["calendar"].as_str().unwrap_or("");
+                    let name: String = item["name"].as_str().unwrap_or("").trim().chars().take(200).collect();
+                    if !crate::accounts::is_account_id(account) || calendar.is_empty() || calendar.len() > 2000 {
+                        return Err(format!("„{title}“ enthält einen ungültigen Eintrag"));
+                    }
+                    let known = sources.iter().any(|s| s["account"] == account && s["calendar"] == calendar);
+                    if !known {
+                        sources.push(json!({ "account": account, "calendar": calendar, "name": name }));
+                    }
+                }
+                if sources.len() > 50 {
+                    return Err(format!("„{title}“ fasst höchstens 50 Kalender"));
+                }
+                json!(sources)
+            }
+            // Fotoliste: Namen hochgeladener Dateien.
             "array" => {
                 let mut names: Vec<String> = Vec::new();
                 for item in raw.as_array().map(Vec::as_slice).unwrap_or_default() {

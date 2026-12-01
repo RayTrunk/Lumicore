@@ -6,6 +6,7 @@ use serde_json::Value;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::SqlitePool;
 
+use crate::accounts::Account;
 use crate::models::{CacheEntry, Display, DisplayRow, LayoutItem, Theme, Widget, WidgetRow};
 
 pub async fn connect(path: &Path) -> anyhow::Result<SqlitePool> {
@@ -259,6 +260,16 @@ pub async fn replace_all(pool: &SqlitePool, backup: &crate::backup::Backup) -> s
     sqlx::query("DELETE FROM widget_cache").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM widgets").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM displays").execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM accounts").execute(&mut *tx).await?;
+    for account in &backup.accounts {
+        sqlx::query("INSERT INTO accounts (id, kind, name, config) VALUES (?, ?, ?, ?)")
+            .bind(&account.id)
+            .bind(&account.kind)
+            .bind(&account.name)
+            .bind(account.config.to_string())
+            .execute(&mut *tx)
+            .await?;
+    }
     for display in &backup.displays {
         let display_id = sqlx::query("INSERT INTO displays (slug, name, theme) VALUES (?, ?, ?)")
             .bind(&display.slug)
@@ -301,4 +312,52 @@ pub async fn replace_all(pool: &SqlitePool, backup: &crate::backup::Backup) -> s
         .await?;
     }
     tx.commit().await
+}
+
+// ------------------------------------------------------------------ Konten
+
+type AccountRow = (String, String, String, String);
+
+fn account_from((id, kind, name, config): AccountRow) -> Account {
+    Account { id, kind, name, config: serde_json::from_str(&config).unwrap_or(Value::Null) }
+}
+
+pub async fn list_accounts(pool: &SqlitePool) -> sqlx::Result<Vec<Account>> {
+    let rows = sqlx::query_as::<_, AccountRow>("SELECT id, kind, name, config FROM accounts ORDER BY created_at, id")
+        .fetch_all(pool)
+        .await?;
+    Ok(rows.into_iter().map(account_from).collect())
+}
+
+pub async fn get_account(pool: &SqlitePool, id: &str) -> sqlx::Result<Option<Account>> {
+    let row = sqlx::query_as::<_, AccountRow>("SELECT id, kind, name, config FROM accounts WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.map(account_from))
+}
+
+pub async fn insert_account(pool: &SqlitePool, account: &Account) -> sqlx::Result<()> {
+    sqlx::query("INSERT INTO accounts (id, kind, name, config) VALUES (?, ?, ?, ?)")
+        .bind(&account.id)
+        .bind(&account.kind)
+        .bind(&account.name)
+        .bind(account.config.to_string())
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn set_account_config(pool: &SqlitePool, id: &str, config: &Value) -> sqlx::Result<()> {
+    sqlx::query("UPDATE accounts SET config = ? WHERE id = ?")
+        .bind(config.to_string())
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn delete_account(pool: &SqlitePool, id: &str) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM accounts WHERE id = ?").bind(id).execute(pool).await?;
+    Ok(())
 }

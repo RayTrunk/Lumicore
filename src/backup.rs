@@ -39,7 +39,18 @@ pub struct Backup {
     #[serde(default)]
     pub exported_at: String,
     pub settings: BackupSettings,
+    /// Verbundene Konten samt Zugangsdaten; fehlt in Sicherungen älterer Versionen.
+    #[serde(default)]
+    pub accounts: Vec<BackupAccount>,
     pub displays: Vec<BackupDisplay>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct BackupAccount {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub config: Value,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -93,6 +104,20 @@ pub fn validated(mut backup: Backup) -> AppResult<Backup> {
     }
     backup.settings.timezone = clean_timezone(&backup.settings.timezone)?.to_string();
     clean_units(&backup.settings.units)?;
+    let mut account_ids = HashSet::new();
+    for account in &mut backup.accounts {
+        let checked = crate::accounts::validated(crate::accounts::Account {
+            id: account.id.clone(),
+            kind: account.kind.clone(),
+            name: account.name.clone(),
+            config: account.config.clone(),
+        })
+        .map_err(|e| bad(e.to_string()))?;
+        if !account_ids.insert(checked.id.clone()) {
+            return Err(bad("Die Sicherung enthält ein Konto doppelt".into()));
+        }
+        account.name = checked.name;
+    }
     if backup.displays.is_empty() {
         return Err(bad("Die Sicherung enthält kein Display".into()));
     }
@@ -171,6 +196,11 @@ pub async fn export(State(state): State<AppState>) -> AppResult<Response> {
             timezone: db::get_setting(&state.pool, "timezone").await?.unwrap_or_else(|| "UTC".into()),
             units: db::get_setting(&state.pool, "units").await?.unwrap_or_else(|| "metric".into()),
         },
+        accounts: db::list_accounts(&state.pool)
+            .await?
+            .into_iter()
+            .map(|a| BackupAccount { id: a.id, kind: a.kind, name: a.name, config: a.config })
+            .collect(),
         displays,
     };
     let mut photos = Vec::new();

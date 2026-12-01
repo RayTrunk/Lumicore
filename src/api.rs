@@ -39,6 +39,7 @@ pub fn router() -> Router<AppState> {
         .route("/geocode", get(geocode))
         .route("/settings", get(get_settings).put(update_settings))
         .route("/setup", post(run_setup))
+        .merge(crate::accounts::router())
         .route("/export", get(crate::backup::export))
         .route(
             "/import",
@@ -467,6 +468,9 @@ async fn settings_json(state: &AppState) -> AppResult<Value> {
         "units": db::get_setting(&state.pool, "units").await?.unwrap_or_else(|| "metric".into()),
         "has_password": db::get_setting(&state.pool, PASSWORD_KEY).await?.is_some(),
         "setup_done": setup_done(state).await?,
+        // Vorbelegung für das Verbinden weiterer Microsoft-Konten.
+        "ms_client_id": db::get_setting(&state.pool, "ms_client_id").await?.unwrap_or_default(),
+        "ms_tenant": db::get_setting(&state.pool, "ms_tenant").await?.unwrap_or_else(|| "common".into()),
     }))
 }
 

@@ -55,6 +55,35 @@ Der Browser spricht nie mit Drittanbietern. Der Server ruft alle Quellen ab, spe
 letzten gültigen Stand in SQLite und sendet Änderungen per WebSocket an die Displays.
 Fällt eine Quelle aus, bleibt der letzte Stand sichtbar.
 
+## Konten: Kalender ohne iCal-Adresse
+
+Unter „Konten“ lassen sich Kalender-Konten verbinden. Danach wählt jedes Kalender-Widget
+aus, welche Kalender es zeigt. iCal-Adressen funktionieren weiterhin und lassen sich mit
+Konten mischen; für Google ist die geheime iCal-Adresse der vorgesehene Weg.
+
+**iCloud und andere CalDAV-Server** (Nextcloud, Fastmail, Radicale …): Benutzername und
+Passwort genügen. Für iCloud braucht es ein app-spezifisches Passwort, das sich unter
+account.apple.com bei „Anmeldung und Sicherheit“ erzeugen lässt. Bei anderen Servern
+wird die Server-Adresse angegeben, z. B. `https://cloud.example.org/remote.php/dav`.
+
+**Microsoft 365 und Outlook.com** laufen über Microsoft Graph. Microsoft verlangt dafür
+eine eigene App-Registrierung, die einmalig angelegt wird:
+
+1. Im Microsoft Entra Admin Center unter „App-Registrierungen“ eine neue Registrierung
+   anlegen und die unterstützten Kontotypen wählen.
+2. Unter „Authentifizierung“ die Option „Öffentliche Clientflows zulassen“ aktivieren.
+3. Unter „API-Berechtigungen“ die delegierten Microsoft-Graph-Berechtigungen
+   `Calendars.Read` und `User.Read` hinzufügen (`offline_access` fragt Lumicore selbst an).
+4. Die „Anwendungs-ID (Client)“ in Lumicore eintragen und „Code anfordern“ wählen.
+   Lumicore zeigt einen Code, der am Telefon oder Rechner bestätigt wird.
+
+Bei Firmenkonten muss je nach Richtlinie ein Administrator der App zustimmen. Für
+nationale Clouds lassen sich die Dienstadressen mit `LUMICORE_MS_LOGIN_URL` und
+`LUMICORE_MS_GRAPH_URL` überschreiben.
+
+Passwörter und Token liegen unverschlüsselt in der SQLite-Datei und in der Sicherung.
+Displays bekommen sie nie zu sehen. Lumicore liest Kalender nur und ändert nichts.
+
 ## Sicherung
 
 Unter „Einstellungen“ lässt sich alles als ZIP-Archiv exportieren und wieder importieren
@@ -63,8 +92,8 @@ Unter „Einstellungen“ lässt sich alles als ZIP-Archiv exportieren und wiede
 Displays, Widgets und Einstellungen und legt die Fotos wieder ab; verbundene Displays
 laden sich danach neu. Die reine `lumicore.json` wird ebenfalls angenommen, dann ohne Fotos.
 
-Das Archiv enthält Kalender-Adressen und Zugangsdaten der Widgets, aber nicht das
-Admin-Passwort. Der Server baut und liest es im Arbeitsspeicher; eine Sicherung darf
+Das Archiv enthält Kalender-Adressen, Zugangsdaten der Widgets sowie die verbundenen
+Konten samt Passwörtern und Token, aber nicht das Admin-Passwort. Der Server baut und liest es im Arbeitsspeicher; eine Sicherung darf
 höchstens 1 GB groß sein.
 
 ## Sicherheit

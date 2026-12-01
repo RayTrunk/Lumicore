@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use super::{read_limited, FetchCtx};
 
-const MAX_BYTES: usize = 10 * 1024 * 1024;
+pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 /// Obergrenze der Perioden, die für eine Wiederholungsregel durchlaufen werden.
 const MAX_PERIODS: i64 = 20_000;
 const PALETTE: &[&str] = &[
@@ -25,10 +25,30 @@ pub fn parse_urls(raw: &str) -> Vec<String> {
         .collect()
 }
 
+/// Woher ein Kalender kommt: von einer iCal-Adresse oder aus einem verbundenen Konto.
+enum Source {
+    Url(String),
+    Account { account: String, calendar: String, name: String },
+}
+
+/// Erst die iCal-Adressen, dann die Kalender aus Konten; die Reihenfolge bestimmt die Farbe.
+fn sources(cfg: &Value) -> Vec<Source> {
+    let text = |value: &Value| value.as_str().unwrap_or("").to_string();
+    let mut list: Vec<Source> = parse_urls(cfg["urls"].as_str().unwrap_or("")).into_iter().map(Source::Url).collect();
+    for item in cfg["sources"].as_array().map(Vec::as_slice).unwrap_or_default() {
+        list.push(Source::Account {
+            account: text(&item["account"]),
+            calendar: text(&item["calendar"]),
+            name: text(&item["name"]),
+        });
+    }
+    list
+}
+
 pub async fn fetch(ctx: &FetchCtx, cfg: &Value) -> Result<Value> {
-    let urls = parse_urls(cfg["urls"].as_str().unwrap_or(""));
-    if urls.is_empty() {
-        bail!("Keine Kalender-Adresse hinterlegt");
+    let sources = sources(cfg);
+    if sources.is_empty() {
+        bail!("Kein Kalender ausgewählt");
     }
     let max_events = cfg["max_events"].as_i64().unwrap_or(8).clamp(1, 30) as usize;
     let days_ahead = cfg["days_ahead"].as_i64().unwrap_or(30).clamp(1, 365);
@@ -38,15 +58,23 @@ pub async fn fetch(ctx: &FetchCtx, cfg: &Value) -> Result<Value> {
 
     let mut events: Vec<(Occurrence, usize, Option<String>)> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
-    for (index, url) in urls.iter().enumerate() {
-        match load(ctx, url, tz, from, to).await {
+    for (index, source) in sources.iter().enumerate() {
+        let loaded = match source {
+            Source::Url(url) => load(ctx, url, tz, from, to).await,
+            Source::Account { account, calendar, name } => {
+                crate::accounts::load_events(&ctx.pool, &ctx.http, account, calendar, tz, from, to)
+                    .await
+                    .map(|events| (Some(name.clone()).filter(|n| !n.is_empty()), events))
+            }
+        };
+        match loaded {
             Ok((name, occurrences)) => {
                 events.extend(occurrences.into_iter().map(|o| (o, index, name.clone())));
             }
             Err(e) => errors.push(format!("Kalender {}: {e:#}", index + 1)),
         }
     }
-    if errors.len() == urls.len() {
+    if errors.len() == sources.len() {
         bail!(errors.join("; "));
     }
 
