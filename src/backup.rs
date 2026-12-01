@@ -224,12 +224,16 @@ pub async fn export(State(state): State<AppState>) -> AppResult<Response> {
 /// Namen aller Fotos, auf die die Foto-Widgets einer Sicherung verweisen, ohne Dopplungen.
 fn referenced_photos(backup: &Backup) -> Vec<String> {
     let mut seen = HashSet::new();
-    backup
+    // Eigene Hintergrundbilder gehören ebenso in die Sicherung wie die Fotos der Widgets.
+    let backgrounds = backup.displays.iter().map(|display| display.theme.bg_image.clone());
+    let photos = backup
         .displays
         .iter()
         .flat_map(|display| &display.widgets)
         .filter(|widget| widget.widget_type == "photos")
-        .flat_map(|widget| media::photo_names(&widget.config))
+        .flat_map(|widget| media::photo_names(&widget.config));
+    backgrounds
+        .chain(photos)
         .filter(|name| media::is_media_name(name) && seen.insert(name.clone()))
         .collect()
 }
@@ -328,6 +332,12 @@ pub async fn import(
         media::store(&state.media_dir, name, bytes)
             .await
             .map_err(|e| AppError::Internal(anyhow::anyhow!("Foto konnte nicht gespeichert werden: {e}")))?;
+    }
+    for display in &mut backup.displays {
+        let name = &display.theme.bg_image;
+        if !name.is_empty() && !tokio::fs::try_exists(state.media_dir.join(name)).await.unwrap_or(false) {
+            display.theme.bg_image.clear();
+        }
     }
     // Fotos, die weder in der Sicherung noch auf diesem Gerät liegen, fallen aus den Listen.
     for widget in backup.displays.iter_mut().flat_map(|d| d.widgets.iter_mut()) {

@@ -30,6 +30,14 @@ pub struct Theme {
     pub pages: i64,
     /// Sekunden, die eine Seite stehen bleibt.
     pub page_interval: i64,
+    /// Hintergrundbild: `none`, `upload` (eigenes Foto), `bing` oder `wikimedia` (Bild des Tages).
+    pub bg_source: String,
+    /// Dateiname des eigenen Fotos im Medienordner.
+    pub bg_image: String,
+    /// Abdunklung des Bildes, damit die Schrift lesbar bleibt (0 = keine).
+    pub bg_dim: f64,
+    /// Bildnachweis unten rechts einblenden.
+    pub bg_credit: bool,
 }
 
 pub const NIGHT_MODES: &[&str] = &["off", "dim", "black"];
@@ -65,6 +73,10 @@ impl Default for Theme {
             pixel_shift: false,
             pages: 1,
             page_interval: 30,
+            bg_source: "none".into(),
+            bg_image: String::new(),
+            bg_dim: 0.45,
+            bg_credit: true,
         }
     }
 }
@@ -83,7 +95,13 @@ impl Theme {
         if !FONT_FAMILIES.contains(&self.font_family.as_str()) {
             return Err("Unbekannte Schriftart".into());
         }
-        if !self.scale.is_finite() || !self.night_brightness.is_finite() {
+        if !crate::background::SOURCES.contains(&self.bg_source.as_str()) {
+            return Err("Unbekannte Quelle für das Hintergrundbild".into());
+        }
+        if !self.bg_image.is_empty() && !crate::media::is_media_name(&self.bg_image) {
+            return Err("Ungültiges Hintergrundbild".into());
+        }
+        if !self.scale.is_finite() || !self.night_brightness.is_finite() || !self.bg_dim.is_finite() {
             return Err("Ungültige Skalierung oder Helligkeit".into());
         }
         if !NIGHT_MODES.contains(&self.night_mode.as_str()) {
@@ -101,6 +119,7 @@ impl Theme {
         self.height = self.height.clamp(240, 16384);
         self.grid_rows = self.grid_rows.clamp(2, 48);
         self.pages = self.pages.clamp(1, MAX_PAGES);
+        self.bg_dim = self.bg_dim.clamp(0.0, 0.9);
         self.page_interval = self.page_interval.clamp(5, 3600);
         Ok(self)
     }

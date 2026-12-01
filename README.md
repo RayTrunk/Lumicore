@@ -26,7 +26,8 @@ Dienst bei jedem Hochfahren.
 
 ```bash
 # fertige Binary aus dem neuesten Release laden und installieren
-sudo LUMICORE_REPO=<besitzer>/<projekt> sh install.sh
+curl -fsSLO https://github.com/RayTrunk/Lumicore/releases/latest/download/install.sh
+sudo sh install.sh
 
 # oder eine selbst gebaute Binary installieren
 sudo sh deploy/install.sh --binary ./lumicore

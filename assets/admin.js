@@ -639,6 +639,37 @@
           <input name="scale" type="range" min="0.6" max="1.8" step="0.05" value="${t.scale}">
         </label>
         <fieldset class="layout">
+          <legend>Hintergrundbild</legend>
+          ${field(
+            'Quelle',
+            `<select name="bg_source">${options(
+              [
+                ['none', 'Kein Bild'],
+                ['upload', 'Eigenes Foto'],
+                ['bing', 'Bing – Bild des Tages'],
+                ['wikimedia', 'Wikimedia Commons – Bild des Tages'],
+              ],
+              t.bg_source || 'none',
+            )}</select>`,
+          )}
+          <div id="bg-upload" data-live${t.bg_source === 'upload' ? '' : ' hidden'}>
+            <div class="thumbs" id="bg-thumb"></div>
+            <div class="inline">
+              <button class="btn" type="button" id="bg-pick">Foto wählen</button>
+              <input type="file" id="bg-file" accept="image/*" hidden>
+            </div>
+            <small>Das Foto wird sofort übernommen.</small>
+          </div>
+          <small id="bg-note"></small>
+          <div id="bg-options"${(t.bg_source || 'none') === 'none' ? ' hidden' : ''}>
+            <label class="field">
+              <span>Abdunkeln: <output id="bg-dim-out">${Math.round((t.bg_dim ?? 0.45) * 100)}</output> %</span>
+              <input name="bg_dim" type="range" min="0" max="0.9" step="0.05" value="${t.bg_dim ?? 0.45}">
+            </label>
+            <label class="check"><input type="checkbox" name="bg_credit"${t.bg_credit !== false ? ' checked' : ''}><span>Bildnachweis einblenden</span></label>
+          </div>
+        </fieldset>
+        <fieldset class="layout">
           <legend>Nachtmodus</legend>
           ${field(
             'Nachts',
@@ -693,6 +724,38 @@
     el.scale.addEventListener('input', () => {
       $('#scale-out').textContent = Math.round(el.scale.value * 100);
     });
+    const BG_NOTES = {
+      bing: 'Lumicore lädt täglich das Startseitenbild von Bing. Die Bilder sind urheberrechtlich geschützt; Microsoft erlaubt sie als Hintergrund zum privaten Gebrauch.',
+      wikimedia: 'Lumicore lädt täglich das Bild des Tages von Wikimedia Commons. Die Bilder sind frei lizenziert; der Bildnachweis sollte eingeblendet bleiben.',
+    };
+    const syncBackground = () => {
+      const source = el.bg_source.value;
+      $('#bg-upload').hidden = source !== 'upload';
+      $('#bg-options').hidden = source === 'none';
+      $('#bg-note').textContent = BG_NOTES[source] || '';
+      const name = S.display.theme.bg_image;
+      $('#bg-thumb').innerHTML = name ? `<div class="thumb"><img src="/media/${esc(name)}" alt="Aktuelles Hintergrundbild"></div>` : '';
+    };
+    syncBackground();
+    el.bg_source.addEventListener('change', syncBackground);
+    el.bg_dim.addEventListener('input', () => {
+      $('#bg-dim-out').textContent = Math.round(el.bg_dim.value * 100);
+    });
+    $('#bg-pick').addEventListener('click', () => $('#bg-file').click());
+    $('#bg-file').addEventListener('change', async () => {
+      const file = $('#bg-file').files[0];
+      $('#bg-file').value = '';
+      if (!file) return;
+      $('#bg-pick').disabled = true;
+      const saved = await attempt(async () => api('POST', `/displays/${d.id}/background`, await shrinkPhoto(file, 3840)), 'Hintergrundbild übernommen');
+      $('#bg-pick').disabled = false;
+      if (!saved) return;
+      // Nur das Bild übernehmen; ungespeicherte Eingaben im Formular bleiben stehen.
+      S.display = { ...S.display, theme: { ...S.display.theme, bg_source: 'upload', bg_image: saved.theme.bg_image } };
+      const index = S.displays.findIndex((other) => other.id === saved.id);
+      if (index >= 0) S.displays[index] = S.display;
+      syncBackground();
+    });
     el.night_mode.addEventListener('change', () => {
       $('#night-times').hidden = el.night_mode.value === 'off';
       $('#night-brightness').hidden = el.night_mode.value !== 'dim';
@@ -715,6 +778,9 @@
         accent: el.accent.value,
         font_family: el.font_family.value,
         scale: Number(el.scale.value),
+        bg_source: el.bg_source.value,
+        bg_dim: Number(el.bg_dim.value),
+        bg_credit: el.bg_credit.checked,
         night_mode: el.night_mode.value,
         night_start: el.night_start.value,
         night_end: el.night_end.value,
@@ -846,11 +912,11 @@
    * sind sonst unnötig groß für ein Wanddisplay. Kann der Browser die Datei nicht
    * lesen, geht sie unverändert hinaus und der Server entscheidet.
    */
-  async function shrinkPhoto(file) {
+  async function shrinkPhoto(file, maxEdge = PHOTO_MAX_EDGE) {
     if (file.type === 'image/gif') return file;
     try {
       const bitmap = await createImageBitmap(file);
-      const scale = Math.min(1, PHOTO_MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+      const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
       if (scale === 1 && file.size <= 1.5 * 1024 * 1024) {
         bitmap.close();
         return file;

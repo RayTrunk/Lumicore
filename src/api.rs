@@ -29,6 +29,10 @@ pub fn router() -> Router<AppState> {
         .route("/displays/{id}/widgets", get(list_widgets).post(create_widget))
         .route("/displays/{id}/layout", put(update_layout))
         .route("/displays/{id}/reload", post(reload_display))
+        .route(
+            "/displays/{id}/background",
+            post(crate::background::upload).layer(DefaultBodyLimit::max(media::MAX_PHOTO_BYTES)),
+        )
         .route("/widgets/{id}", put(update_widget).delete(delete_widget))
         .route("/widgets/{id}/refresh", post(refresh_widget))
         .route(
@@ -232,6 +236,14 @@ async fn update_display(
     }
 
     state.broker.publish(Event::Layout { display_id: id });
+    // Ein neu gewähltes Bild des Tages sofort holen; ein abgelöstes eigenes Foto aufräumen.
+    tokio::spawn({
+        let state = state.clone();
+        async move {
+            crate::background::refresh(&state).await;
+            media::collect_garbage(&state).await;
+        }
+    });
     Ok(Json(require_display(&state, id).await?))
 }
 

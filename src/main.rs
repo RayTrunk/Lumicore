@@ -1,5 +1,6 @@
 mod accounts;
 mod api;
+mod background;
 mod backup;
 mod broker;
 mod caldav;
@@ -130,6 +131,7 @@ async fn main() -> anyhow::Result<()> {
         let state = state.clone();
         async move { media::collect_garbage(&state).await }
     });
+    background::spawn(state.clone());
 
     let addr = SocketAddr::new(cli.bind, cli.port);
     let listener = tokio::net::TcpListener::bind(addr)

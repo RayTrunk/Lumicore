@@ -633,7 +633,13 @@
       // Schwarze Ebene über allem; ihre Deckkraft dunkelt das Display nachts ab.
       this.night = document.createElement('div');
       this.night.className = 'night';
-      el.append(this.grid, this.overlay, this.night);
+      // Hintergrundbild und Bildnachweis liegen hinter dem Raster.
+      this.backdrop = document.createElement('div');
+      this.backdrop.className = 'backdrop';
+      this.credit = document.createElement('div');
+      this.credit.className = 'bg-credit';
+      this.bgUrl = '';
+      el.append(this.backdrop, this.credit, this.grid, this.overlay, this.night);
       this.minute = Math.floor(Date.now() / 60000);
       this.shiftStep = 0;
       /** Angezeigte Seite (ab 0) und der Zeitpunkt, seit dem sie steht. */
@@ -679,6 +685,29 @@
       if (advance) this.shiftStep = (this.shiftStep + 1) % PIXEL_SHIFT.length;
       const [x, y] = PIXEL_SHIFT[this.shiftStep];
       this.grid.style.transform = `translate(${x}px, ${y}px)`;
+    }
+
+    /** Setzt das Hintergrundbild; ein neues Bild wird erst geladen und dann eingeblendet. */
+    setBackground(background, theme) {
+      const url = background?.url || '';
+      const dim = Math.min(Math.max(Number(theme.bg_dim ?? 0.45) || 0, 0), 0.9);
+      this.backdrop.style.setProperty('--dim', dim);
+      this.credit.textContent = url && theme.bg_credit !== false ? background.credit || '' : '';
+      this.el.classList.toggle('has-backdrop', !!url);
+      if (url === this.bgUrl) return;
+      this.bgUrl = url;
+      if (!url) {
+        this.backdrop.style.opacity = 0;
+        return;
+      }
+      const image = new Image();
+      image.onload = () => {
+        // Inzwischen kann schon ein anderes Bild gewählt sein.
+        if (this.bgUrl !== url) return;
+        this.backdrop.style.backgroundImage = `url("${url}")`;
+        this.backdrop.style.opacity = 1;
+      };
+      image.src = url;
     }
 
     /** Zeigt eine Seite; Widgets der anderen Seiten werden ausgeblendet. */
@@ -736,8 +765,9 @@
       style.setProperty('--rows', theme.grid_rows);
       this.updateNight();
       this.shiftPixels(false);
+      this.setBackground(state.background, theme);
 
-      const ctx = { settings: state.settings || {} };
+      const ctx ={ settings: state.settings || {} };
       const widgets = state.widgets.filter((w) => this.opts.editor || w.enabled);
       const seen = new Set();
 

@@ -52,6 +52,7 @@ pub async fn snapshot(state: &AppState, display: &Display) -> sqlx::Result<Value
         "data": data,
         "settings": { "timezone": timezone },
         "setup": setup_info(state),
+        "background": crate::background::current(&state.pool, &display.theme).await,
     }))
 }
 

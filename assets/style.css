@@ -36,6 +36,36 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* Hintergrundbild: füllt die Bühne; eine schwarze Schicht darüber hält die Schrift lesbar. */
+.backdrop {
+  position: absolute;
+  inset: 0;
+  background-position: center;
+  background-size: cover;
+  opacity: 0;
+  transition: opacity 1.5s ease;
+}
+
+.backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / var(--dim, 0.45));
+}
+
+.bg-credit {
+  position: absolute;
+  right: calc(var(--unit) * 1);
+  bottom: calc(var(--unit) * 0.5);
+  max-width: 70%;
+  font-size: calc(var(--unit) * 0.75);
+  opacity: 0.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
 .stage .grid {
   position: absolute;
   inset: 0;
@@ -232,6 +262,11 @@ body {
 
 .stage svg .cloud {
   fill: var(--bg);
+}
+
+/* Vor einem Foto wäre eine deckend gefüllte Wolke ein dunkler Fleck. */
+.stage.has-backdrop svg .cloud {
+  fill: color-mix(in srgb, var(--bg) 35%, transparent);
 }
 
 .wx {

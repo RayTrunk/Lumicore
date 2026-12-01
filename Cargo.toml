@@ -5,6 +5,7 @@ edition = "2021"
 rust-version = "1.80"
 description = "Leichtgewichtiges, selbstgehostetes Smart-Display- und Smart-Mirror-Dashboard als einzelne Binary"
 license = "MIT"
+repository = "https://github.com/RayTrunk/Lumicore"
 
 [dependencies]
 anyhow = "1"

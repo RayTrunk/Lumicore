@@ -47,7 +47,7 @@ pub fn is_media_name(name: &str) -> bool {
 }
 
 /// Erkennt das Bildformat am Dateianfang; dem Content-Type des Browsers wird nicht vertraut.
-fn sniff(bytes: &[u8]) -> Option<&'static str> {
+pub fn sniff(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Some("jpg")
     } else if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
@@ -86,7 +86,7 @@ pub async fn store(dir: &FsPath, name: &str, bytes: &[u8]) -> std::io::Result<()
     Ok(())
 }
 
-fn new_name(ext: &str) -> String {
+pub fn new_name(ext: &str) -> String {
     let mut random = [0u8; 16];
     OsRng.fill_bytes(&mut random);
     let stem: String = random.iter().map(|b| format!("{b:02x}")).collect();
@@ -209,7 +209,8 @@ pub async fn collect_garbage(state: &AppState) {
         Ok(widgets) => widgets,
         Err(e) => return tracing::warn!(error = %e, "Fotos konnten nicht aufgeräumt werden"),
     };
-    let used: HashSet<String> = widgets.iter().flat_map(|w| photo_names(&w.config)).collect();
+    let mut used: HashSet<String> = widgets.iter().flat_map(|w| photo_names(&w.config)).collect();
+    used.extend(crate::background::used_names(&state.pool).await);
     let Ok(mut entries) = tokio::fs::read_dir(state.media_dir.as_path()).await else {
         // Ohne Medienordner gibt es nichts aufzuräumen.
         return;

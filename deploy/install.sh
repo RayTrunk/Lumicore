@@ -7,11 +7,11 @@
 #   sudo sh install.sh --uninstall           Dienst und Binary entfernen (Daten bleiben)
 #
 # Optionen: --port N (Standard 8080), --version vX.Y.Z, --kiosk [BENUTZER]
-# LUMICORE_REPO=besitzer/name legt fest, von welchem GitHub-Projekt geladen wird.
+# LUMICORE_REPO=besitzer/name lädt von einem anderen GitHub-Projekt (z. B. einem Fork).
 
 set -eu
 
-REPO="${LUMICORE_REPO:-}"
+REPO="${LUMICORE_REPO:-RayTrunk/Lumicore}"
 BIN=/usr/local/bin/lumicore
 UNIT=/etc/systemd/system/lumicore.service
 DEFAULTS=/etc/default/lumicore
@@ -74,7 +74,6 @@ else
         x86_64|amd64) TARGET=x86_64-unknown-linux-musl ;;
         *) die "Für $(uname -m) gibt es keine fertige Binary. Selbst bauen und mit --binary installieren." ;;
     esac
-    [ -n "$REPO" ] || die "Kein GitHub-Projekt angegeben. LUMICORE_REPO=besitzer/name setzen oder --binary verwenden."
     if [ "$VERSION" = latest ]; then
         URL="https://github.com/$REPO/releases/latest/download/lumicore-$TARGET.tar.gz"
     else
@@ -108,7 +107,7 @@ printf 'LUMICORE_PORT=%s\n' "$PORT" > "$DEFAULTS"
 cat > "$UNIT" <<EOF
 [Unit]
 Description=Lumicore Smart-Display-Server
-Documentation=https://github.com/${REPO:-lumicore}
+Documentation=https://github.com/$REPO
 Wants=network-online.target
 After=network-online.target
 
