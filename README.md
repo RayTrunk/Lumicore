@@ -43,6 +43,13 @@ chromium --kiosk --noerrdialogs "$(lumicore --kiosk-url default)"
 | `weather` | Open-Meteo, ohne API-Key; Ortssuche in der Verwaltung |
 | `calendar` | Eine oder mehrere iCal-Adressen, Wiederholungen werden aufgelöst |
 | `rest_json` | Beliebige JSON-API per GET, mit Headern, JSON-Pfad und Schwellenwert |
+| `photos` | Diashow aus Fotos, die in der Verwaltung hochgeladen werden |
+| `text` | Freier Text in vier Größen |
+
+Fotos werden im Browser auf höchstens 2560 px Kantenlänge verkleinert und liegen danach
+in einem Ordner neben der Datenbank (`lumicore.db` → `lumicore.media/`). Erlaubt sind
+JPEG, PNG, WebP, GIF und AVIF bis 15 MB, höchstens 200 Fotos pro Widget. Displays laden
+die Bilder ohne Anmeldung unter `/media/<zufälliger Name>`.
 
 Der Browser spricht nie mit Drittanbietern. Der Server ruft alle Quellen ab, speichert den
 letzten gültigen Stand in SQLite und sendet Änderungen per WebSocket an die Displays.
@@ -54,6 +61,9 @@ Unter „Einstellungen“ lässt sich die gesamte Konfiguration als JSON-Datei e
 und wieder importieren (`GET /api/export`, `POST /api/import`). Ein Import ersetzt alle
 Displays, Widgets und Einstellungen; verbundene Displays laden sich danach neu. Die Datei
 enthält Kalender-Adressen und Zugangsdaten der Widgets, aber nicht das Admin-Passwort.
+
+Fotos stecken nicht in dieser Datei. Wer sie sichern will, kopiert zusätzlich den Ordner
+`lumicore.media/`. Beim Import bleiben Fotos erhalten, die auf dem Gerät noch vorhanden sind.
 
 ## Sicherheit
 

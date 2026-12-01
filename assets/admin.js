@@ -41,10 +41,12 @@
   // ------------------------------------------------------------------ API
 
   async function api(method, path, body) {
+    // Dateien (Fotos) gehen unverändert als Anfragekörper hinaus, alles andere als JSON.
+    const raw = body instanceof Blob;
     const response = await fetch(`/api${path}`, {
       method,
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined ? {} : { 'Content-Type': raw ? body.type || 'application/octet-stream' : 'application/json' },
+      body: body === undefined || raw ? body : JSON.stringify(body),
     });
     if (response.status === 204) return null;
     const data = await response.json().catch(() => null);
@@ -711,6 +713,17 @@
       return field(spec.title, `<input type="number" name="${name}" value="${esc(current)}" step="${step}"${min}${max}>`, help);
     }
     switch (spec['x-widget']) {
+      case 'photos':
+        // Fotos werden sofort übernommen (data-live) und zählen nicht als ungespeicherte Änderung.
+        return `<div class="field" data-live>
+            <span>${esc(spec.title)}</span>
+            <div class="thumbs" id="photo-thumbs"></div>
+            <div class="inline">
+              <button class="btn" type="button" id="photo-add">Fotos hinzufügen</button>
+              <input type="file" id="photo-files" accept="image/*" multiple hidden>
+            </div>
+            <small id="photo-state" aria-live="polite" data-help="${esc(help)}"></small>
+          </div>`;
       case 'textarea':
         return field(spec.title, `<textarea name="${name}" rows="4" spellcheck="false">${esc(current)}</textarea>`, help);
       case 'color':
@@ -730,6 +743,99 @@
       default:
         return field(spec.title, `<input name="${name}" value="${esc(current)}" autocomplete="off">`, help);
     }
+  }
+
+  const PHOTO_MAX_EDGE = 2560;
+
+  /**
+   * Verkleinert ein Foto vor dem Upload auf höchstens 2560 px Kantenlänge. Handyfotos
+   * sind sonst unnötig groß für ein Wanddisplay. Kann der Browser die Datei nicht
+   * lesen, geht sie unverändert hinaus und der Server entscheidet.
+   */
+  async function shrinkPhoto(file) {
+    if (file.type === 'image/gif') return file;
+    try {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, PHOTO_MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+      if (scale === 1 && file.size <= 1.5 * 1024 * 1024) {
+        bitmap.close();
+        return file;
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext('2d');
+      // JPEG kennt keine Transparenz: durchsichtige Bereiche werden schwarz wie das Display.
+      context.fillStyle = '#000';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.86));
+      return blob || file;
+    } catch {
+      return file;
+    }
+  }
+
+  /** Verdrahtet Fotoliste, Upload und Löschen im Formular eines Foto-Widgets. */
+  function bindPhotos(widgetId) {
+    const thumbs = $('#photo-thumbs');
+    if (!thumbs) return;
+    const state = $('#photo-state');
+    const files = $('#photo-files');
+    const add = $('#photo-add');
+
+    const draw = () => {
+      const names = S.widgets.find((w) => w.id === widgetId)?.config?.photos || [];
+      thumbs.innerHTML = names
+        .map(
+          (name, i) => `<div class="thumb">
+              <img src="/media/${esc(name)}" alt="Foto ${i + 1}" loading="lazy">
+              <button type="button" data-remove="${esc(name)}" aria-label="Foto ${i + 1} entfernen">×</button>
+            </div>`,
+        )
+        .join('');
+      const count = names.length === 1 ? '1 Foto' : `${names.length} Fotos`;
+      state.textContent = names.length ? `${count}. ${state.dataset.help}` : `Noch keine Fotos. ${state.dataset.help}`;
+    };
+    const store = (saved) => {
+      const index = S.widgets.findIndex((w) => w.id === widgetId);
+      // Nur die Fotoliste übernehmen; ungespeicherte Eingaben im Formular bleiben unberührt.
+      if (index >= 0) S.widgets[index].config = { ...S.widgets[index].config, photos: saved.config.photos };
+    };
+
+    add.addEventListener('click', () => files.click());
+    files.addEventListener('change', async () => {
+      const chosen = [...files.files];
+      files.value = '';
+      if (!chosen.length) return;
+      add.disabled = true;
+      let done = 0;
+      for (const file of chosen) {
+        state.textContent = `Foto ${done + 1} von ${chosen.length} wird hochgeladen …`;
+        const blob = await shrinkPhoto(file);
+        const saved = await attempt(() => api('POST', `/widgets/${widgetId}/photos`, blob));
+        if (!saved) break;
+        store(saved);
+        done++;
+      }
+      add.disabled = false;
+      if (!$('#photo-thumbs')) return; // Das Formular wurde inzwischen geschlossen.
+      draw();
+      // Nach einem Fehler bleibt dessen Meldung stehen; die Zahl der Fotos steht unter der Liste.
+      if (done === chosen.length) toast(done === 1 ? 'Foto hinzugefügt' : `${done} Fotos hinzugefügt`);
+    });
+
+    thumbs.addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-remove]');
+      if (!button) return;
+      button.disabled = true;
+      const saved = await attempt(() => api('DELETE', `/widgets/${widgetId}/photos/${button.dataset.remove}`));
+      if (saved) store(saved);
+      draw();
+    });
+
+    draw();
   }
 
   function readConfig(form, schema) {
@@ -860,6 +966,8 @@
       setDirty(false);
       select(null);
     });
+
+    bindPhotos(widget.id);
 
     // Ortssuche des Wetter-Widgets
     const geoInput = form.querySelector('[data-geocode]');

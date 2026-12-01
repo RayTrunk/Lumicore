@@ -333,7 +333,98 @@
     return {};
   }
 
-  const VIEWS = { clock: clockView, weather: weatherView, calendar: calendarView, rest_json: restView };
+  // ----------------------------------------------------------------- Fotos
+
+  function photosView(body, widget) {
+    const cfg = widget.config || {};
+    const photos = Array.isArray(cfg.photos) ? cfg.photos : [];
+    const root = document.createElement('div');
+    root.className = `photos fit-${cfg.fit === 'contain' ? 'contain' : 'cover'}`;
+    body.append(root);
+    if (!photos.length) {
+      root.innerHTML = '<div class="photos-empty">Noch keine Fotos</div>';
+      return {};
+    }
+
+    // Zwei übereinanderliegende Bilder: das neue wird im Hintergrund geladen und dann eingeblendet.
+    const layers = [new Image(), new Image()];
+    for (const img of layers) {
+      img.alt = '';
+      img.decoding = 'async';
+      root.append(img);
+    }
+    const interval = Math.min(Math.max(Number(cfg.interval) || 30, 5), 3600) * 1000;
+    let queue = [];
+    let last = -1;
+    let front = 0;
+    let shownAt = 0;
+    let loading = false;
+    let everShown = false;
+
+    const pick = () => {
+      if (!queue.length) {
+        queue = photos.map((_, i) => i);
+        if (cfg.order === 'random') {
+          for (let i = queue.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [queue[i], queue[j]] = [queue[j], queue[i]];
+          }
+          // Nicht dasselbe Foto zweimal hintereinander zeigen.
+          if (queue.length > 1 && queue[0] === last) queue.push(queue.shift());
+        }
+      }
+      last = queue.shift();
+      return photos[last];
+    };
+
+    const show = () => {
+      if (loading) return;
+      loading = true;
+      const img = layers[1 - front];
+      img.onload = () => {
+        layers[front].classList.remove('is-shown');
+        img.classList.add('is-shown');
+        front = 1 - front;
+        shownAt = Date.now();
+        everShown = true;
+        loading = false;
+      };
+      img.onerror = () => {
+        // Fehlende Datei: nach kurzer Pause das nächste Foto versuchen.
+        shownAt = Date.now() - interval + 3000;
+        loading = false;
+      };
+      img.src = `/media/${encodeURIComponent(pick())}`;
+    };
+    show();
+
+    return {
+      tick(now) {
+        if ((photos.length > 1 || !everShown) && now - shownAt >= interval) show();
+      },
+    };
+  }
+
+  // ------------------------------------------------------------------ Text
+
+  function textView(body, widget) {
+    const cfg = widget.config || {};
+    const pick = (value, allowed, fallback) => (allowed.includes(value) ? value : fallback);
+    const root = document.createElement('div');
+    root.className = `text size-${pick(cfg.size, ['s', 'm', 'l', 'xl'], 'm')} align-${pick(cfg.align, ['left', 'center', 'right'], 'left')}`;
+    root.textContent = cfg.text || '';
+    body.append(root);
+    return {};
+  }
+
+  const VIEWS = {
+    clock: clockView,
+    weather: weatherView,
+    calendar: calendarView,
+    rest_json: restView,
+    photos: photosView,
+    text: textView,
+  };
 
   // ----------------------------------------------------------------- Bühne
 

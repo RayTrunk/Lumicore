@@ -14,7 +14,7 @@ use crate::api::{clean_name, clean_slug, clean_timezone, clean_title, clean_unit
 use crate::broker::Event;
 use crate::error::{AppError, AppResult};
 use crate::models::{LayoutItem, Theme};
-use crate::{db, widgets, AppState};
+use crate::{db, media, widgets, AppState};
 
 pub const FORMAT: &str = "lumicore-backup";
 pub const VERSION: u32 = 1;
@@ -175,7 +175,13 @@ pub async fn export(State(state): State<AppState>) -> AppResult<Response> {
 
 /// Ersetzt alle Displays, Widgets und Einstellungen durch den Inhalt einer Sicherung.
 pub async fn import(State(state): State<AppState>, Json(backup): Json<Backup>) -> AppResult<Json<Value>> {
-    let backup = validated(backup)?;
+    let mut backup = validated(backup)?;
+    // Fotos stecken nicht in der Sicherung: nur behalten, was auf diesem Gerät noch liegt.
+    for widget in backup.displays.iter_mut().flat_map(|d| d.widgets.iter_mut()) {
+        if widget.widget_type == "photos" {
+            media::retain_existing(&state.media_dir, &mut widget.config).await;
+        }
+    }
     let old_widgets = db::all_widgets(&state.pool).await?;
     let old_displays = db::list_displays(&state.pool).await?;
 
@@ -200,6 +206,7 @@ pub async fn import(State(state): State<AppState>, Json(backup): Json<Backup>) -
     for display in &old_displays {
         state.broker.publish(Event::Reload { display_id: display.id });
     }
+    media::collect_garbage(&state).await;
     Ok(Json(json!({ "displays": backup.displays.len(), "widgets": new_widgets.len() })))
 }
 

@@ -1,12 +1,12 @@
 use argon2::password_hash::rand_core::OsRng;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
 use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use base64::Engine;
 use serde::Deserialize;
@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use crate::broker::Event;
 use crate::error::{AppError, AppResult};
 use crate::models::{Display, LayoutItem, Theme, Widget, FONT_FAMILIES};
-use crate::{db, widgets, AppState};
+use crate::{db, media, widgets, AppState};
 
 const PASSWORD_KEY: &str = "admin_password_hash";
 const SETUP_KEY: &str = "setup_done";
@@ -31,6 +31,11 @@ pub fn router() -> Router<AppState> {
         .route("/displays/{id}/reload", post(reload_display))
         .route("/widgets/{id}", put(update_widget).delete(delete_widget))
         .route("/widgets/{id}/refresh", post(refresh_widget))
+        .route(
+            "/widgets/{id}/photos",
+            post(media::upload).layer(DefaultBodyLimit::max(media::MAX_PHOTO_BYTES)),
+        )
+        .route("/widgets/{id}/photos/{name}", delete(media::remove))
         .route("/geocode", get(geocode))
         .route("/settings", get(get_settings).put(update_settings))
         .route("/setup", post(run_setup))
@@ -158,7 +163,7 @@ async fn require_display(state: &AppState, id: i64) -> AppResult<Display> {
         .ok_or_else(|| AppError::NotFound("Display nicht gefunden".into()))
 }
 
-async fn require_widget(state: &AppState, id: i64) -> AppResult<Widget> {
+pub(crate) async fn require_widget(state: &AppState, id: i64) -> AppResult<Widget> {
     db::get_widget(&state.pool, id)
         .await?
         .ok_or_else(|| AppError::NotFound("Widget nicht gefunden".into()))
@@ -231,6 +236,7 @@ async fn delete_display(State(state): State<AppState>, Path(id): Path<i64>) -> A
     }
     db::delete_display(&state.pool, id).await?;
     state.broker.publish(Event::Removed { display_id: id });
+    media::collect_garbage(&state).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -243,7 +249,7 @@ async fn reload_display(State(state): State<AppState>, Path(id): Path<i64>) -> A
 // --------------------------------------------------------------- Widgets
 
 /// Widget samt vollständiger Konfiguration und Abrufstatus, nur für das Admin-UI.
-fn admin_widget(state: &AppState, widget: &Widget) -> Value {
+pub(crate) fn admin_widget(state: &AppState, widget: &Widget) -> Value {
     let entry = state.broker.entry(widget.id);
     let mut value = json!(widget);
     value["status"] = json!({ "updated_at": entry.updated_at, "last_error": entry.last_error });
@@ -367,7 +373,12 @@ async fn update_widget(
         widget.title = clean_title(title)?;
     }
     if let Some(config) = &input.config {
-        widget.config = widgets::normalize_config(kind.key, config).map_err(AppError::BadRequest)?;
+        let mut config = config.clone();
+        if kind.key == "photos" && config.is_object() {
+            // Die Fotoliste ändert sich nur über Upload und Löschen, nie über das Formular.
+            config["photos"] = before.config["photos"].clone();
+        }
+        widget.config = widgets::normalize_config(kind.key, &config).map_err(AppError::BadRequest)?;
     }
     if let Some(secs) = input.refresh_interval_sec {
         widget.refresh_interval_sec = secs.clamp(kind.min_refresh, MAX_REFRESH_SECS);
@@ -397,6 +408,7 @@ async fn delete_widget(State(state): State<AppState>, Path(id): Path<i64>) -> Ap
     state.broker.forget(id).await;
     db::delete_widget(&state.pool, id).await?;
     state.broker.publish(Event::Layout { display_id: widget.display_id });
+    media::collect_garbage(&state).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -3,6 +3,7 @@ mod backup;
 mod broker;
 mod db;
 mod error;
+mod media;
 mod models;
 mod widgets;
 mod ws;
@@ -68,6 +69,8 @@ pub struct AppState {
     pub info: Arc<ServerInfo>,
     /// Zuletzt erfolgreich geprüfte Kombination aus Authorization-Header und Passwort-Hash.
     pub auth_cache: Arc<Mutex<Option<(String, String)>>>,
+    /// Ordner für hochgeladene Fotos, neben der Datenbank.
+    pub media_dir: Arc<PathBuf>,
 }
 
 #[tokio::main]
@@ -117,7 +120,13 @@ async fn main() -> anyhow::Result<()> {
             boot_id: chrono::Utc::now().timestamp_millis().to_string(),
         }),
         auth_cache: Arc::new(Mutex::new(None)),
+        media_dir: Arc::new(cli.db.with_extension("media")),
     };
+    // Fotos gelöschter Widgets entfernen, falls der Server beim letzten Mal vorher beendet wurde.
+    tokio::spawn({
+        let state = state.clone();
+        async move { media::collect_garbage(&state).await }
+    });
 
     let addr = SocketAddr::new(cli.bind, cli.port);
     let listener = tokio::net::TcpListener::bind(addr)
@@ -148,6 +157,7 @@ fn router(state: AppState) -> Router {
         .route("/display/{slug}", get(display_page))
         .route("/ws/display/{slug}", get(ws::handler))
         .route("/assets/{*path}", get(asset))
+        .route("/media/{name}", get(media::serve))
         .route("/healthz", get(|| async { "ok" }))
         .merge(admin)
         .with_state(state)

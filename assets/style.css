@@ -407,6 +407,81 @@ body {
   color: var(--alert, #f87171);
 }
 
+/* ------------------------------------------------------------------ Fotos */
+
+.photos {
+  position: relative;
+  overflow: hidden;
+  border-radius: calc(var(--unit) * 0.5);
+}
+
+.photos img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 1.5s ease;
+}
+
+.photos.fit-contain img {
+  object-fit: contain;
+}
+
+.photos img.is-shown {
+  opacity: 1;
+}
+
+.photos-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  opacity: 0.5;
+}
+
+/* ------------------------------------------------------------------- Text */
+
+.text {
+  display: flex;
+  flex-direction: column;
+  /* „safe“: passt der Text nicht, wird er unten abgeschnitten statt oben und unten. */
+  justify-content: safe center;
+  overflow: hidden;
+  font-size: calc(var(--unit) * var(--text-size, 2.4) * var(--scale));
+  font-weight: 300;
+  line-height: 1.3;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.text.size-s {
+  --text-size: 1.6;
+}
+
+.text.size-l {
+  --text-size: 3.6;
+}
+
+.text.size-xl {
+  --text-size: 5.4;
+  font-weight: 200;
+}
+
+.text.align-center {
+  text-align: center;
+}
+
+.text.align-right {
+  text-align: right;
+}
+
+.stage.editor .text:empty::before {
+  content: "Kein Text";
+  opacity: 0.4;
+}
+
 /* ------------------------------------------------------ Einrichtungsseite */
 
 .setup {
@@ -838,6 +913,52 @@ body.admin {
   min-width: 0;
 }
 
+.thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.thumbs:empty {
+  display: none;
+}
+
+.thumb {
+  position: relative;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px solid var(--a-border);
+  border-radius: 8px;
+  background: var(--a-bg);
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.thumb button {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.thumb button:hover,
+.thumb button:focus-visible {
+  background: var(--a-danger);
+}
+
 .results {
   margin-top: 6px;
   border: 1px solid var(--a-border);
@@ -1071,6 +1192,18 @@ body.admin {
 
   .check {
     min-height: 44px;
+  }
+
+  .thumbs {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  }
+
+  .thumb button {
+    top: 0;
+    right: 0;
+    width: 44px;
+    height: 44px;
+    border-radius: 0 0 0 12px;
   }
 
   .check input {

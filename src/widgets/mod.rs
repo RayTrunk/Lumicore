@@ -77,6 +77,30 @@ pub const KINDS: &[WidgetKind] = &[
         min_refresh: 5,
         polls: true,
     },
+    WidgetKind {
+        key: "photos",
+        name: "Fotos",
+        description: "Diashow aus hochgeladenen Fotos",
+        default_w: 5,
+        default_h: 4,
+        min_w: 1,
+        min_h: 1,
+        default_refresh: 60,
+        min_refresh: 60,
+        polls: false,
+    },
+    WidgetKind {
+        key: "text",
+        name: "Text",
+        description: "Freier Text, z. B. eine Notiz oder ein Zitat",
+        default_w: 4,
+        default_h: 2,
+        min_w: 1,
+        min_h: 1,
+        default_refresh: 60,
+        min_refresh: 60,
+        polls: false,
+    },
 ];
 
 pub fn kind(key: &str) -> Option<&'static WidgetKind> {
@@ -183,6 +207,49 @@ pub fn schema(key: &str) -> Value {
                 "alert_color": { "type": "string", "title": "Hervorhebungsfarbe", "default": "#f87171", "x-widget": "color" }
             }
         }),
+        "photos" => json!({
+            "type": "object",
+            "x-order": ["photos", "interval", "order", "fit"],
+            "properties": {
+                "photos": {
+                    "type": "array", "title": "Fotos", "default": [], "x-widget": "photos",
+                    "description": "Fotos werden beim Hochladen verkleinert und sofort übernommen."
+                },
+                "interval": {
+                    "type": "integer", "title": "Wechsel (Sekunden)", "default": 30, "minimum": 5, "maximum": 3600
+                },
+                "order": {
+                    "type": "string", "title": "Reihenfolge", "default": "sequential",
+                    "enum": ["sequential", "random"],
+                    "x-enum-labels": ["Der Reihe nach", "Zufällig"]
+                },
+                "fit": {
+                    "type": "string", "title": "Darstellung", "default": "cover",
+                    "enum": ["cover", "contain"],
+                    "x-enum-labels": ["Fläche füllen (beschneidet)", "Ganzes Foto zeigen"]
+                }
+            }
+        }),
+        "text" => json!({
+            "type": "object",
+            "x-order": ["text", "size", "align"],
+            "properties": {
+                "text": {
+                    "type": "string", "title": "Text", "default": "", "x-widget": "textarea",
+                    "description": "Zeilenumbrüche bleiben erhalten."
+                },
+                "size": {
+                    "type": "string", "title": "Schriftgröße", "default": "m",
+                    "enum": ["s", "m", "l", "xl"],
+                    "x-enum-labels": ["Klein", "Mittel", "Groß", "Sehr groß"]
+                },
+                "align": {
+                    "type": "string", "title": "Ausrichtung", "default": "left",
+                    "enum": ["left", "center", "right"],
+                    "x-enum-labels": ["Linksbündig", "Zentriert", "Rechtsbündig"]
+                }
+            }
+        }),
         _ => json!({ "type": "object", "x-order": [], "properties": {} }),
     }
 }
@@ -230,6 +297,23 @@ pub fn normalize_config(key: &str, input: &Value) -> Result<Value, String> {
                 Value::String(s) => s == "true",
                 _ => default.as_bool().unwrap_or(false),
             }),
+            // Listen gibt es bisher nur als Fotoliste: Namen hochgeladener Dateien.
+            "array" => {
+                let mut names: Vec<String> = Vec::new();
+                for item in raw.as_array().map(Vec::as_slice).unwrap_or_default() {
+                    let name = item
+                        .as_str()
+                        .filter(|name| crate::media::is_media_name(name))
+                        .ok_or_else(|| format!("„{title}“ enthält einen ungültigen Eintrag"))?;
+                    if !names.iter().any(|known| known == name) {
+                        names.push(name.to_string());
+                    }
+                }
+                if names.len() > crate::media::MAX_PHOTOS {
+                    return Err(format!("„{title}“ fasst höchstens {} Einträge", crate::media::MAX_PHOTOS));
+                }
+                json!(names)
+            }
             kind @ ("integer" | "number") => {
                 let parsed = match &raw {
                     Value::Number(n) => n.as_f64(),
