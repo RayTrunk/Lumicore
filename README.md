@@ -92,9 +92,13 @@ Schrift lesbar bleibt. Die Bilder von Wikimedia Commons sind frei lizenziert und
 den eingeblendeten Bildnachweis. Die Bilder von Bing sind urheberrechtlich geschützt und
 nur als Hintergrund zum privaten Gebrauch gedacht.
 
-Der Browser spricht nie mit Drittanbietern. Der Server ruft alle Quellen ab, speichert den
+Der Browser spricht nicht mit Drittanbietern. Der Server ruft alle Quellen ab, speichert den
 letzten gültigen Stand in SQLite und sendet Änderungen per WebSocket an die Displays.
 Fällt eine Quelle aus, bleibt der letzte Stand sichtbar.
+
+Die einzige Ausnahme ist das Webseiten-Widget: Dort lädt das Display die eingetragene
+Adresse selbst, in einem abgeschotteten Rahmen, der das Display nicht wegnavigieren kann.
+Seiten, die das Einbetten verbieten (`X-Frame-Options`, `frame-ancestors`), bleiben leer.
 
 ## Konten: Kalender, Aufgaben und Home Assistant
 

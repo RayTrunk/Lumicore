@@ -592,7 +592,46 @@
     return {};
   }
 
+  // -------------------------------------------------------------- Webseite
+
+  function webpageView(body, widget) {
+    const cfg = widget.config || {};
+    const root = document.createElement('div');
+    root.className = 'webpage';
+    body.append(root);
+    if (!/^https?:\/\//i.test(cfg.url || '')) {
+      root.innerHTML = '<div class="w-note">Noch keine Adresse</div>';
+      return {};
+    }
+    const zoom = Math.min(Math.max(Number(cfg.zoom) || 100, 25), 300) / 100;
+    const frame = document.createElement('iframe');
+    frame.title = widget.title || 'Webseite';
+    // Ohne „allow-top-navigation“ kann die eingebettete Seite das Display nicht wegnavigieren.
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+    frame.referrerPolicy = 'no-referrer';
+    frame.loading = 'eager';
+    // Ein Display hat keine Maus; Rollbalken würden nur stören.
+    frame.setAttribute('scrolling', 'no');
+    frame.style.width = `${100 / zoom}%`;
+    frame.style.height = `${100 / zoom}%`;
+    frame.style.transform = `scale(${zoom})`;
+    frame.src = cfg.url;
+    root.append(frame);
+
+    const every = Math.min(Math.max(Number(cfg.reload) || 0, 0), 1440) * 60000;
+    let loadedAt = Date.now();
+    return {
+      tick(now) {
+        if (!every || now - loadedAt < every) return;
+        loadedAt = now;
+        // Ein fremder Ursprung lässt kein reload() zu; die Adresse neu zu setzen lädt ebenfalls.
+        frame.src = cfg.url;
+      },
+    };
+  }
+
   const VIEWS = {
+    webpage: webpageView,
     clock: clockView,
     weather: weatherView,
     calendar: calendarView,

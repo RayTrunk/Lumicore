@@ -129,6 +129,18 @@ pub const KINDS: &[WidgetKind] = &[
         min_refresh: 60,
         polls: false,
     },
+    WidgetKind {
+        key: "webpage",
+        name: "Webseite",
+        description: "Bettet eine Webseite ein, z. B. ein Grafana-Panel oder eine Kamera",
+        default_w: 6,
+        default_h: 4,
+        min_w: 1,
+        min_h: 1,
+        default_refresh: 60,
+        min_refresh: 60,
+        polls: false,
+    },
 ];
 
 pub fn kind(key: &str) -> Option<&'static WidgetKind> {
@@ -320,6 +332,26 @@ pub fn schema(key: &str) -> Value {
                 }
             }
         }),
+        // Die Adresse ist nicht geheim: Das Display lädt die Seite selbst.
+        "webpage" => json!({
+            "type": "object",
+            "x-order": ["url", "reload", "zoom"],
+            "properties": {
+                "url": {
+                    "type": "string", "title": "Adresse", "default": "",
+                    "description": "Das Display lädt diese Seite direkt. Viele Seiten verbieten das Einbetten und bleiben dann leer."
+                },
+                "reload": {
+                    "type": "integer", "title": "Neu laden (Minuten)", "default": 0,
+                    "minimum": 0, "maximum": 1440,
+                    "description": "0 lädt die Seite nur einmal."
+                },
+                "zoom": {
+                    "type": "integer", "title": "Zoom (Prozent)", "default": 100,
+                    "minimum": 25, "maximum": 300
+                }
+            }
+        }),
         _ => json!({ "type": "object", "x-order": [], "properties": {} }),
     }
 }
@@ -487,6 +519,12 @@ fn validate(key: &str, cfg: &Value) -> Result<(), String> {
             }
             rest_json::parse_headers(text("headers"))?;
         }
+        "webpage" => {
+            let url = text("url");
+            if !url.is_empty() && !url.starts_with("http://") && !url.starts_with("https://") {
+                return Err("Die Adresse muss mit http:// oder https:// beginnen".into());
+            }
+        }
         _ => {}
     }
     Ok(())
@@ -584,5 +622,14 @@ mod tests {
         assert!(public.get("url").is_none());
         assert!(public.get("headers").is_none());
         assert_eq!(public["label"], "Strom");
+    }
+
+    #[test]
+    fn webpage_keeps_its_address_for_displays() {
+        assert!(normalize_config("webpage", &json!({ "url": "javascript:alert(1)" })).is_err());
+        let cfg = normalize_config("webpage", &json!({ "url": "https://example.org/panel", "zoom": 900 })).unwrap();
+        assert_eq!(cfg["zoom"], 300);
+        assert_eq!(cfg["reload"], 0);
+        assert_eq!(public_config("webpage", &cfg)["url"], "https://example.org/panel");
     }
 }
