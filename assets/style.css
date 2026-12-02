@@ -25,12 +25,14 @@ body {
   --unit: 10px;
   --cols: 12;
   --rows: 8;
+  /* Untergrenze der Schriftgröße; nur die Display-Seite setzt sie, die Vorschau bleibt maßstäblich. */
+  --min-font: 0px;
   position: relative;
   overflow: hidden;
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font);
-  font-size: calc(var(--unit) * 1.4 * var(--scale));
+  font-size: max(var(--min-font), calc(var(--unit) * 1.4 * var(--scale)));
   line-height: 1.3;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -55,10 +57,10 @@ body {
 
 .bg-credit {
   position: absolute;
-  right: calc(var(--unit) * 1);
-  bottom: calc(var(--unit) * 0.5);
+  right: max(calc(var(--unit) * 1), env(safe-area-inset-right));
+  bottom: max(calc(var(--unit) * 0.5), env(safe-area-inset-bottom));
   max-width: 70%;
-  font-size: calc(var(--unit) * 0.75);
+  font-size: max(var(--min-font), calc(var(--unit) * 0.75));
   opacity: 0.5;
   white-space: nowrap;
   overflow: hidden;
@@ -73,7 +75,12 @@ body {
   grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
   grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
   gap: calc(var(--unit) * 1.2);
-  padding: calc(var(--unit) * 2);
+  /* Mindestens der übliche Rand, sonst der Abstand zu Notch, runden Ecken und Home-Balken. */
+  padding:
+    max(calc(var(--unit) * 2), env(safe-area-inset-top))
+    max(calc(var(--unit) * 2), env(safe-area-inset-right))
+    max(calc(var(--unit) * 2), env(safe-area-inset-bottom))
+    max(calc(var(--unit) * 2), env(safe-area-inset-left));
 }
 
 .widget {
@@ -104,7 +111,7 @@ body {
 .w-title {
   flex: none;
   margin-bottom: 0.6em;
-  font-size: 0.78em;
+  font-size: max(var(--min-font), 0.78em);
   font-weight: 600;
   letter-spacing: 0.16em;
   text-transform: uppercase;
@@ -129,7 +136,7 @@ body {
 
 .w-note {
   margin: auto 0;
-  font-size: 0.9em;
+  font-size: max(var(--min-font), 0.9em);
   opacity: 0.5;
 }
 
@@ -165,7 +172,7 @@ body {
   align-items: baseline;
   gap: 0.12em;
   font-size: calc(min(22cqw, 50cqh) * min(var(--scale), 1.25));
-  font-weight: 200;
+  font-weight: 300;
   line-height: 1;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -190,8 +197,8 @@ body {
 
 .clock .date {
   margin-top: 0.55em;
-  font-size: calc(min(4.4cqw, 11cqh) * min(var(--scale), 1.25));
-  font-weight: 300;
+  font-size: max(var(--min-font), calc(min(4.4cqw, 11cqh) * min(var(--scale), 1.25)));
+  font-weight: 400;
   opacity: 0.7;
 }
 
@@ -205,7 +212,7 @@ body {
 }
 
 .clock-typographic .mm {
-  font-weight: 200;
+  font-weight: 300;
   color: var(--accent);
 }
 
@@ -291,7 +298,7 @@ body {
 
 .wx-temp {
   font-size: 1.7em;
-  font-weight: 200;
+  font-weight: 300;
   line-height: 1;
   letter-spacing: -0.02em;
   white-space: nowrap;
@@ -306,7 +313,7 @@ body {
 
 .wx-meta {
   min-width: 0;
-  font-size: 0.36em;
+  font-size: max(var(--min-font), 0.36em);
   line-height: 1.4;
 }
 
@@ -330,7 +337,7 @@ body {
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
   gap: 0.4em;
-  font-size: calc(min(3.4cqw, 8.5cqh) * min(var(--scale), 1.25));
+  font-size: max(var(--min-font), calc(min(3.4cqw, 8.5cqh) * min(var(--scale), 1.25)));
   text-align: center;
 }
 
@@ -342,7 +349,7 @@ body {
 }
 
 .wx-day .d {
-  font-size: 0.85em;
+  font-size: max(var(--min-font), 0.85em);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   opacity: 0.6;
@@ -400,12 +407,12 @@ body {
 }
 
 .cal-when {
-  font-size: 0.82em;
+  font-size: max(var(--min-font), 0.82em);
   opacity: 0.7;
 }
 
 .cal-loc {
-  font-size: 0.76em;
+  font-size: max(var(--min-font), 0.76em);
   opacity: 0.45;
 }
 
@@ -419,7 +426,7 @@ body {
   display: flex;
   flex-direction: column;
   /* Die Schrift richtet sich nach der Fläche des Widgets, nicht nach der des Displays. */
-  font-size: calc(min(2.1cqw, 3.3cqh) * min(var(--scale), 1.25));
+  font-size: max(var(--min-font), calc(min(2.1cqw, 3.3cqh) * min(var(--scale), 1.25)));
 }
 
 .cm-head {
@@ -439,7 +446,7 @@ body {
 
 .cm-wd {
   padding-left: 0.3em;
-  font-size: 0.68em;
+  font-size: max(var(--min-font), 0.68em);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   opacity: 0.5;
@@ -459,7 +466,7 @@ body {
 .cm-num {
   display: inline-block;
   min-width: 1.5em;
-  font-size: 0.85em;
+  font-size: max(var(--min-font), 0.85em);
   font-variant-numeric: tabular-nums;
 }
 
@@ -476,7 +483,7 @@ body {
   margin-top: 0.15em;
   padding-left: 0.3em;
   border-left: 0.22em solid var(--c, var(--accent));
-  font-size: 0.68em;
+  font-size: max(var(--min-font), 0.68em);
   line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
@@ -489,7 +496,7 @@ body {
 
 .cm-more {
   margin-top: 0.1em;
-  font-size: 0.62em;
+  font-size: max(var(--min-font), 0.62em);
   opacity: 0.5;
 }
 
@@ -527,7 +534,7 @@ body {
 }
 
 .task-more {
-  font-size: 0.82em;
+  font-size: max(var(--min-font), 0.82em);
   opacity: 0.5;
 }
 
@@ -568,7 +575,7 @@ body {
 
 .ha-unit {
   margin-left: 0.2em;
-  font-size: 0.75em;
+  font-size: max(var(--min-font), 0.75em);
   opacity: 0.6;
 }
 
@@ -590,12 +597,12 @@ body {
 }
 
 .ha-tiles .ha-name {
-  font-size: 0.78em;
+  font-size: max(var(--min-font), 0.78em);
 }
 
 .ha-tiles .ha-value {
   font-size: 2.1em;
-  font-weight: 200;
+  font-weight: 300;
   line-height: 1.15;
 }
 
@@ -608,7 +615,7 @@ body {
 }
 
 .rest-label {
-  font-size: calc(min(7cqw, 13cqh) * min(var(--scale), 1.25));
+  font-size: max(var(--min-font), calc(min(7cqw, 13cqh) * min(var(--scale), 1.25)));
   font-weight: 600;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -620,7 +627,7 @@ body {
 
 .rest-value {
   font-size: calc(min(24cqw, 52cqh) * min(var(--scale), 1.25));
-  font-weight: 200;
+  font-weight: 300;
   line-height: 1.1;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -703,7 +710,7 @@ body {
 
 .text.size-xl {
   --text-size: 5.4;
-  font-weight: 200;
+  font-weight: 300;
 }
 
 .text.align-center {
@@ -740,6 +747,68 @@ body {
   background: #fff;
 }
 
+/* ------------------------------------------------- Lesbarkeit vor Fotos */
+
+/*
+ * Vor einem Hintergrundbild reicht abgeschwächte Deckkraft nicht: Über hellen Bildstellen
+ * verschwindet die Schrift. Nebentexte stehen deshalb deckend in einem abgestuften Ton,
+ * und ein weicher Schatten in der Hintergrundfarbe trennt alle Texte vom Bild.
+ */
+.stage.has-backdrop .grid {
+  text-shadow:
+    0 0 0.6em color-mix(in srgb, var(--bg) 55%, transparent),
+    0 0.05em 0.15em color-mix(in srgb, var(--bg) 60%, transparent);
+}
+
+.stage.has-backdrop .grid svg {
+  filter: drop-shadow(0 0 0.3em color-mix(in srgb, var(--bg) 45%, transparent));
+}
+
+.stage.has-backdrop .w-title,
+.stage.has-backdrop .w-note,
+.stage.has-backdrop .clock .sec,
+.stage.has-backdrop .clock .ampm,
+.stage.has-backdrop .clock .date,
+.stage.has-backdrop .wx-temp .deg,
+.stage.has-backdrop .wx-desc,
+.stage.has-backdrop .wx-feels,
+.stage.has-backdrop .wx-day .d,
+.stage.has-backdrop .wx-day .lo,
+.stage.has-backdrop .cal-when,
+.stage.has-backdrop .cal-empty,
+.stage.has-backdrop .cm-wd,
+.stage.has-backdrop .cm-time,
+.stage.has-backdrop .task-more,
+.stage.has-backdrop .ha-name,
+.stage.has-backdrop .ha-unit,
+.stage.has-backdrop .rest-label,
+.stage.has-backdrop .rest-unit {
+  color: color-mix(in srgb, var(--fg) 86%, var(--bg));
+  opacity: 1;
+}
+
+.stage.has-backdrop .cal-loc,
+.stage.has-backdrop .cm-more {
+  color: color-mix(in srgb, var(--fg) 74%, var(--bg));
+  opacity: 1;
+}
+
+.stage.has-backdrop .task.is-overdue .cal-when {
+  color: #fca5a5;
+}
+
+.stage.has-backdrop .bg-credit {
+  opacity: 0.8;
+  text-shadow: 0 0 0.5em color-mix(in srgb, var(--bg) 70%, transparent);
+}
+
+/* Bewegung reduzieren: Überblendungen bleiben, das Gleiten des Einbrennschutzes entfällt. */
+@media (prefers-reduced-motion: reduce) {
+  .stage .grid {
+    transition: none;
+  }
+}
+
 /* ------------------------------------------------------ Einrichtungsseite */
 
 .setup {
@@ -763,7 +832,7 @@ body {
 
 .setup-brand {
   font-size: calc(var(--su) * 5.5);
-  font-weight: 200;
+  font-weight: 300;
   letter-spacing: 0.12em;
 }
 
@@ -833,14 +902,17 @@ body.display {
 }
 
 body.display #stage {
+  --min-font: 11px;
   width: 100vw;
   height: 100vh;
+  /* Safari auf dem iPhone: 100vh reicht unter die Leisten, 100dvh ist der sichtbare Bereich. */
+  height: 100dvh;
 }
 
 .offline {
   position: fixed;
-  right: 14px;
-  bottom: 12px;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
   padding: 4px 10px;
   border-radius: 999px;
   background: rgba(251, 191, 36, 0.16);
