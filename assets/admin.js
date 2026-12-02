@@ -56,6 +56,12 @@
       body: body === undefined || raw ? body : JSON.stringify(body),
     });
     if (response.status === 204) return null;
+    if (response.status === 401) {
+      // Die Anmeldung ist abgelaufen: Der Server zeigt beim Neuladen die Anmeldeseite.
+      S.dirty = false;
+      location.reload();
+      throw new Error(tr('Anmeldung erforderlich'));
+    }
     const data = await response.json().catch(() => null);
     if (!response.ok) throw new Error(translate(data?.error) || tr('Anfrage fehlgeschlagen (HTTP {0})', response.status));
     return data;
@@ -83,6 +89,84 @@
       toast(error.message, true);
       return undefined;
     }
+  }
+
+  const confirmDialog = $('#confirm-dialog');
+  confirmDialog.addEventListener('click', (event) => {
+    const choice = event.target.closest('[data-choice]')?.dataset.choice;
+    if (choice) confirmDialog.close(choice);
+  });
+
+  /** Rückfrage in einem Dialog der Seite; `okLabel` beschriftet den bestätigenden Knopf. */
+  function ask(message, okLabel) {
+    return new Promise((resolve) => {
+      $('#confirm-text').textContent = message;
+      $('#confirm-ok').textContent = tr(okLabel);
+      confirmDialog.returnValue = '';
+      confirmDialog.addEventListener('close', () => resolve(confirmDialog.returnValue === 'ok'), { once: true });
+      confirmDialog.showModal();
+    });
+  }
+
+  /** Der Hinweis zu einer ungültigen Eingabe, oder `''`, wenn das Feld in Ordnung ist. */
+  function fieldError(el) {
+    const v = el.validity;
+    if (v.valid) return '';
+    if (v.valueMissing) return tr('Bitte dieses Feld ausfüllen.');
+    if (v.badInput) return tr(el.type === 'number' ? 'Bitte eine Zahl eingeben.' : 'Bitte einen gültigen Wert eingeben.');
+    if (v.typeMismatch && el.type === 'url') return tr('Bitte eine vollständige Adresse eingeben, z. B. https://example.org.');
+    if (v.rangeUnderflow) return tr('Der Wert muss mindestens {0} sein.', el.min);
+    if (v.rangeOverflow) return tr('Der Wert darf höchstens {0} sein.', el.max);
+    if (v.stepMismatch && Number(el.step || 1) === 1) return tr('Bitte eine ganze Zahl eingeben.');
+    if (v.patternMismatch && el.dataset.hint) return tr(el.dataset.hint);
+    return tr('Bitte einen gültigen Wert eingeben.');
+  }
+
+  function clearFieldError(el) {
+    if (!el.hasAttribute?.('aria-invalid')) return;
+    el.removeAttribute('aria-invalid');
+    const id = el.getAttribute('aria-errormessage');
+    el.removeAttribute('aria-errormessage');
+    if (id) document.getElementById(id)?.remove();
+  }
+  document.addEventListener('input', (event) => clearFieldError(event.target));
+  document.addEventListener('change', (event) => clearFieldError(event.target));
+
+  let errorCount = 0;
+  /**
+   * Prüft die Eingaben eines Formulars und schreibt Hinweise unter die betroffenen Felder.
+   * Ersetzt die Sprechblasen des Browsers, die dessen Sprache und Aussehen folgen.
+   */
+  function validate(form) {
+    let first = null;
+    let firstMessage = '';
+    for (const el of form.elements) {
+      if (!el.willValidate) continue;
+      clearFieldError(el);
+      // Ausgeblendete Felder gehören zu einer nicht gewählten Variante.
+      if (el.closest('[hidden]')) continue;
+      const message = fieldError(el);
+      if (!message) continue;
+      const note = document.createElement('small');
+      note.className = 'field-error';
+      note.id = `field-error-${++errorCount}`;
+      note.textContent = message;
+      (el.closest('.field') || el.parentElement).append(note);
+      el.setAttribute('aria-invalid', 'true');
+      el.setAttribute('aria-errormessage', note.id);
+      if (!first) {
+        first = el;
+        firstMessage = message;
+      }
+    }
+    if (!first) return true;
+    const fold = first.closest('details');
+    if (fold) fold.open = true;
+    first.focus();
+    // Für Screenreader: Feldname und Hinweis ansagen.
+    const label = first.closest('.field')?.querySelector('span')?.textContent || '';
+    $('#live').textContent = label ? `${label}: ${firstMessage}` : firstMessage;
+    return false;
   }
 
   const kindOf = (type) => S.meta.widget_types.find((k) => k.type === type);
@@ -246,12 +330,6 @@
   };
   panel.addEventListener('input', trackDirty);
   panel.addEventListener('change', trackDirty);
-
-  window.addEventListener('beforeunload', (event) => {
-    if (!S.dirty) return;
-    event.preventDefault();
-    event.returnValue = '';
-  });
 
   const unsavedDialog = $('#unsaved-dialog');
   unsavedDialog.addEventListener('click', (event) => {
@@ -601,9 +679,9 @@
     panel.innerHTML = `
       <h2>Display</h2>
       <p class="muted">Auflösung, Raster und Aussehen dieses Displays.</p>
-      <form id="display-form">
+      <form id="display-form" novalidate>
         ${field('Name', `<input name="name" value="${esc(d.name)}" maxlength="80" required>`)}
-        ${field('Kurzname', `<input name="slug" value="${esc(d.slug)}" maxlength="40" pattern="[a-z0-9]+(-[a-z0-9]+)*" required>`, 'Teil der Adresse, z. B. flur. Nur a–z, 0–9 und Bindestriche.')}
+        ${field('Kurzname', `<input name="slug" value="${esc(d.slug)}" maxlength="40" pattern="[a-z0-9]+(-[a-z0-9]+)*" data-hint="Nur a–z, 0–9 und Bindestriche, z. B. flur." required>`, 'Teil der Adresse, z. B. flur. Nur a–z, 0–9 und Bindestriche.')}
         ${field(
           'Auflösung',
           `<select name="resolution">${options(
@@ -652,6 +730,9 @@
                 ['upload', 'Eigenes Foto'],
                 ['bing', 'Bing – Bild des Tages'],
                 ['wikimedia', 'Wikimedia Commons – Bild des Tages'],
+                ['unsplash', 'Unsplash – Foto zum Suchbegriff'],
+                ['flickr', 'Flickr – Foto zum Suchbegriff'],
+                ['europeana', 'Europeana – Werk zum Suchbegriff'],
               ],
               t.bg_source || 'none',
             )}</select>`,
@@ -663,6 +744,13 @@
               <input type="file" id="bg-file" accept="image/*" hidden>
             </div>
             <small>Das Foto wird sofort übernommen.</small>
+          </div>
+          <div id="bg-query-row" hidden>
+            ${field(
+              'Suchbegriff',
+              `<input name="bg_query" value="${esc(t.bg_query || '')}" maxlength="80" placeholder="z. B. mountains, sea, forest">`,
+              'Jeden Tag kommt ein anderes Bild zu diesem Begriff. Englische Begriffe finden meist mehr. Beim Speichern prüft Lumicore, ob die Quelle ein Bild liefert.',
+            )}
           </div>
           <small id="bg-note"></small>
           <div id="bg-options"${(t.bg_source || 'none') === 'none' ? ' hidden' : ''}>
@@ -731,11 +819,16 @@
     const BG_NOTES = {
       bing: 'Lumicore lädt täglich das Startseitenbild von Bing. Die Bilder sind urheberrechtlich geschützt; Microsoft erlaubt sie als Hintergrund zum privaten Gebrauch.',
       wikimedia: 'Lumicore lädt täglich das Bild des Tages von Wikimedia Commons. Die Bilder sind frei lizenziert; der Bildnachweis sollte eingeblendet bleiben.',
+      unsplash: 'Braucht einen Access Key von Unsplash, einzutragen unter „Einstellungen“. Das Display lädt das Bild direkt von Unsplash, wie es dessen Richtlinien verlangen. Diese Richtlinien sehen die API nicht für automatische Hintergrundbild-Anwendungen vor; die Nutzung liegt in deiner Verantwortung.',
+      flickr: 'Braucht einen API-Schlüssel von Flickr, einzutragen unter „Einstellungen“. Lumicore sucht nur unter frei lizenzierten Fotos; der Bildnachweis sollte eingeblendet bleiben. Dieses Produkt nutzt die Flickr-API, ist aber nicht von SmugMug, Inc. unterstützt oder zertifiziert.',
+      europeana: 'Braucht einen API-Schlüssel von Europeana, einzutragen unter „Einstellungen“. Lumicore sucht nur unter frei verwendbaren Werken aus europäischen Museen und Archiven; der Bildnachweis sollte eingeblendet bleiben.',
     };
+    const SEARCH_SOURCES = ['unsplash', 'flickr', 'europeana'];
     const syncBackground = () => {
       const source = el.bg_source.value;
       $('#bg-upload').hidden = source !== 'upload';
       $('#bg-options').hidden = source === 'none';
+      $('#bg-query-row').hidden = !SEARCH_SOURCES.includes(source);
       $('#bg-note').textContent = BG_NOTES[source] || '';
       const name = S.display.theme.bg_image;
       $('#bg-thumb').innerHTML = name ? `<div class="thumb"><img src="/media/${esc(name)}" alt="Aktuelles Hintergrundbild"></div>` : '';
@@ -769,7 +862,7 @@
     });
 
     S.save = async () => {
-      if (!form.reportValidity()) return false;
+      if (!validate(form)) return false;
       const theme = {
         // Vom aktuellen Stand ausgehen: die Seitenzahl ändert sich außerhalb dieses Formulars.
         ...S.display.theme,
@@ -783,6 +876,7 @@
         font_family: el.font_family.value,
         scale: Number(el.scale.value),
         bg_source: el.bg_source.value,
+        bg_query: el.bg_query.value.trim(),
         bg_dim: Number(el.bg_dim.value),
         bg_credit: el.bg_credit.checked,
         night_mode: el.night_mode.value,
@@ -817,7 +911,7 @@
       attempt(() => api('POST', `/displays/${d.id}/reload`), 'Display lädt neu'),
     );
     $('#delete-display').addEventListener('click', async () => {
-      if (!confirm(tr('Display „{0}“ mit allen Widgets löschen?', d.name))) return;
+      if (!(await ask(tr('Display „{0}“ mit allen Widgets löschen?', d.name), 'Löschen'))) return;
       const done = await attempt(async () => {
         await api('DELETE', `/displays/${d.id}`);
         return true;
@@ -1138,7 +1232,7 @@
       <button class="link" type="button" id="back">← Display-Einstellungen</button>
       <h2>${esc(kind.name)}</h2>
       <p class="muted">${esc(kind.description)}</p>
-      <form id="widget-form">
+      <form id="widget-form" novalidate>
         ${field('Titel', `<input name="title" value="${esc(widget.title)}" maxlength="80" placeholder="Ohne Titel">`)}
         ${fields}
         ${
@@ -1208,7 +1302,7 @@
     });
 
     S.save = async () => {
-      if (!form.reportValidity()) return false;
+      if (!validate(form)) return false;
       const body = {
         title: form.elements.title.value,
         config: readConfig(form, schema),
@@ -1238,7 +1332,7 @@
     });
 
     $('#delete-widget').addEventListener('click', async () => {
-      if (!confirm(tr('Dieses Widget löschen?'))) return;
+      if (!(await ask(tr('Dieses Widget löschen?'), 'Löschen'))) return;
       const done = await attempt(async () => {
         await api('DELETE', `/widgets/${widget.id}`);
         return true;
@@ -1288,6 +1382,19 @@
   // -------------------------------------------------------- Einstellungen
 
   const dialog = $('#settings-dialog');
+  const IMAGE_KEYS = ['unsplash_key', 'flickr_key', 'europeana_key'];
+
+  /** Abmelden gibt es nur, wenn die Verwaltung ein Passwort hat. */
+  function showLogout() {
+    $('#logout').hidden = !S.settings.has_password;
+  }
+
+  $('#logout').addEventListener('click', async () => {
+    if (!(await confirmLeave())) return;
+    await fetch('/api/logout', { method: 'POST' }).catch(() => {});
+    // Ohne Sitzung zeigt der Server unter derselben Adresse die Anmeldeseite.
+    location.reload();
+  });
   const settingsForm = $('#settings-form');
 
   $('#open-settings').addEventListener('click', () => {
@@ -1295,6 +1402,7 @@
     el.timezone.value = S.settings.timezone;
     el.units.value = S.settings.units;
     el.language.value = S.settings.language || 'auto';
+    for (const name of IMAGE_KEYS) el[name].value = S.settings[name] || '';
     el.admin_password.value = '';
     el.remove_password.checked = false;
     $('#remove-password-row').hidden = !S.settings.has_password;
@@ -1308,13 +1416,16 @@
 
   settingsForm.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (!validate(settingsForm)) return;
     const el = settingsForm.elements;
     const body = { timezone: el.timezone.value.trim(), units: el.units.value, language: el.language.value };
+    for (const name of IMAGE_KEYS) body[name] = el[name].value.trim();
     if (el.remove_password.checked) body.admin_password = '';
     else if (el.admin_password.value) body.admin_password = el.admin_password.value;
     const saved = await attempt(() => api('PUT', '/settings', body), 'Einstellungen gespeichert');
     if (!saved) return;
     S.settings = saved;
+    showLogout();
     dialog.close();
     // Lädt die Verwaltung neu, wenn eine andere Sprache gewählt wurde.
     window.I18N.sync(saved.language);
@@ -1388,7 +1499,7 @@
     const button = event.target.closest('[data-remove]');
     if (!button) return;
     const account = S.accounts.find((a) => a.id === button.dataset.remove);
-    if (!confirm(tr('Konto „{0}“ entfernen? Seine Kalender verschwinden aus allen Widgets.', account?.name))) return;
+    if (!(await ask(tr('Konto „{0}“ entfernen? Seine Kalender verschwinden aus allen Widgets.', account?.name), 'Entfernen'))) return;
     const done = await attempt(async () => {
       await api('DELETE', `/accounts/${button.dataset.remove}`);
       return true;
@@ -1398,6 +1509,7 @@
 
   caldavForm.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (!validate(caldavForm)) return;
     const el = caldavForm.elements;
     const submit = caldavForm.querySelector('[type="submit"]');
     submit.disabled = true;
@@ -1422,6 +1534,7 @@
   const haForm = $('#ha-form');
   haForm.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (!validate(haForm)) return;
     const el = haForm.elements;
     const submit = haForm.querySelector('[type="submit"]');
     submit.disabled = true;
@@ -1438,6 +1551,7 @@
 
   msForm.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (!validate(msForm)) return;
     const el = msForm.elements;
     const box = $('#ms-code');
     const submit = msForm.querySelector('[type="submit"]');
@@ -1595,6 +1709,7 @@
 
   setupForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (!validate(setupForm)) return;
     const el = setupForm.elements;
     if (el.place.value.trim() && !setupPlace) {
       toast('Bitte den Ort suchen und einen Treffer wählen, oder das Feld leeren.', true);
@@ -1620,6 +1735,7 @@
       [S.meta, S.settings] = await Promise.all([api('GET', '/meta'), api('GET', '/settings')]);
       // Lädt die Seite neu, wenn der Server eine andere Sprache vorgibt als zuletzt gemerkt.
       window.I18N.sync(S.settings.language);
+      showLogout();
       await loadDisplays();
       S.accounts = await api('GET', '/accounts');
     } catch (error) {

@@ -30,10 +30,13 @@ pub struct Theme {
     pub pages: i64,
     /// Sekunden, die eine Seite stehen bleibt.
     pub page_interval: i64,
-    /// Hintergrundbild: `none`, `upload` (eigenes Foto), `bing` oder `wikimedia` (Bild des Tages).
+    /// Hintergrundbild: `none`, `upload` (eigenes Foto), `bing` oder `wikimedia` (Bild des
+    /// Tages), `unsplash`, `flickr` oder `europeana` (täglich ein Bild zum Suchbegriff).
     pub bg_source: String,
     /// Dateiname des eigenen Fotos im Medienordner.
     pub bg_image: String,
+    /// Suchbegriff für Unsplash, Flickr und Europeana.
+    pub bg_query: String,
     /// Abdunklung des Bildes, damit die Schrift lesbar bleibt (0 = keine).
     pub bg_dim: f64,
     /// Bildnachweis unten rechts einblenden.
@@ -75,6 +78,7 @@ impl Default for Theme {
             page_interval: 30,
             bg_source: "none".into(),
             bg_image: String::new(),
+            bg_query: String::new(),
             bg_dim: 0.45,
             bg_credit: true,
         }
@@ -113,6 +117,7 @@ impl Theme {
         if self.night_mode != "off" && self.night_start == self.night_end {
             return Err("Beginn und Ende der Nacht dürfen nicht gleich sein".into());
         }
+        self.bg_query = crate::background::clean_query(&self.bg_query);
         self.night_brightness = self.night_brightness.clamp(0.05, 1.0);
         self.scale = self.scale.clamp(0.5, 2.5);
         self.width = self.width.clamp(240, 16384);

@@ -266,6 +266,15 @@ pub async fn delete_setting(pool: &SqlitePool, key: &str) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// Namen aller Einstellungen, die mit `prefix` beginnen.
+pub async fn setting_keys(pool: &SqlitePool, prefix: &str) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar::<_, String>("SELECT key FROM app_settings WHERE substr(key, 1, length(?)) = ?")
+        .bind(prefix)
+        .bind(prefix)
+        .fetch_all(pool)
+        .await
+}
+
 // --------------------------------------------------------------- Sicherung
 
 /// Ersetzt alle Displays und Widgets sowie Zeitzone und Einheiten in einer Transaktion.
@@ -313,11 +322,21 @@ pub async fn replace_all(pool: &SqlitePool, backup: &crate::backup::Backup) -> s
             .await?;
         }
     }
+    let settings = &backup.settings;
     for (key, value) in [
-        ("timezone", backup.settings.timezone.as_str()),
-        ("units", backup.settings.units.as_str()),
+        ("timezone", settings.timezone.as_str()),
+        ("units", settings.units.as_str()),
         ("setup_done", "1"),
+        ("language", settings.language.as_str()),
+        ("unsplash_key", settings.unsplash_key.as_str()),
+        ("flickr_key", settings.flickr_key.as_str()),
+        ("europeana_key", settings.europeana_key.as_str()),
     ] {
+        // Was die Sicherung nicht kennt, fällt auf den Standard zurück.
+        if value.is_empty() {
+            sqlx::query("DELETE FROM app_settings WHERE key = ?").bind(key).execute(&mut *tx).await?;
+            continue;
+        }
         sqlx::query(
             "INSERT INTO app_settings (key, value) VALUES (?, ?) \
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",

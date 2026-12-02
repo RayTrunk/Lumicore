@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Lumicore – Anmeldung</title>
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body class="admin login">
+  <main class="dialog login-card">
+    <div class="brand" translate="no">Lumi<span>core</span></div>
+    <form id="login-form" novalidate>
+      <!-- Für Passwortmanager; der Benutzername spielt für die Anmeldung keine Rolle. -->
+      <input type="text" name="username" autocomplete="username" value="admin" hidden>
+      <label class="field">
+        <span>Admin-Passwort</span>
+        <input name="password" type="password" autocomplete="current-password" aria-describedby="login-error" autofocus>
+        <small class="field-error" id="login-error" role="alert" hidden></small>
+      </label>
+      <div class="actions">
+        <button class="btn primary" type="submit">Anmelden</button>
+      </div>
+    </form>
+  </main>
+
+  <script src="/assets/i18n.js"></script>
+  <script src="/assets/login.js"></script>
+</body>
+</html>

@@ -95,13 +95,24 @@ and serves them itself; a slider dims the image so the text stays readable. The 
 from Wikimedia Commons are freely licensed and need the credit that is shown. The images
 from Bing are copyrighted and only meant as wallpaper for private use.
 
+Three more sources deliver a different image for a search term every day. Each one
+requires an API key of your own, entered under “Settings”, “Image sources”; when you save
+the display, Lumicore checks that the source delivers an image.
+
+| Source | Key | Notes |
+| --- | --- | --- |
+| Europeana | Free “Personal API key” in your Europeana account under “Manage API keys” | Only freely reusable works (public domain, CC0, CC BY, CC BY-SA) from European museums and archives. The images are hosted by the institutions; files over 15 MB are skipped. |
+| Flickr | API key from the “App Garden”; according to Flickr, new keys are only issued to Pro accounts | Only freely licensed landscape photos. This product uses the Flickr API but is not endorsed or certified by SmugMug, Inc. |
+| Unsplash | “Access Key” of your own application at unsplash.com/developers | Unsplash requires images to be loaded directly from its servers, so the display fetches the image itself. The API guidelines do not intend automated wallpaper applications. Whether your use fits them is for you to check. |
+
 The browser does not talk to third parties. The server fetches all sources, stores the
 last valid state in SQLite and pushes changes to the displays over a WebSocket. If a
 source fails, the last state stays visible.
 
-The one exception is the web page widget: there the display loads the configured address
-itself, in a sandboxed frame that cannot navigate the display away. Pages that forbid
-embedding (`X-Frame-Options`, `frame-ancestors`) stay blank.
+There are two exceptions. With the web page widget the display loads the configured
+address itself, in a sandboxed frame that cannot navigate the display away. Pages that
+forbid embedding (`X-Frame-Options`, `frame-ancestors`) stay blank. And a background image
+from Unsplash is loaded by the display directly from `images.unsplash.com`.
 
 ## Accounts: calendars, tasks and Home Assistant
 
@@ -150,16 +161,21 @@ Under “Settings” everything can be exported as a ZIP archive and imported ag
 widgets and settings and puts the photos back; connected displays then reload. The bare
 `lumicore.json` is accepted as well, without photos.
 
-The archive contains calendar addresses, the credentials of the widgets and the connected
-accounts with their passwords and tokens, but not the admin password. The server builds
+The archive contains calendar addresses, the credentials of the widgets, the API keys of
+the image sources and the connected accounts with their passwords and tokens, but not the
+admin password. The server builds
 and reads it in memory; a backup may be at most 1 GB.
 
 ## Security
 
 Without a password the admin interface is open to everyone on the network. A password
-can be set under “Settings”; after that `/admin` and `/api` require HTTP Basic Auth (any
-user name). Displays stay reachable without signing in but never receive secret
-configuration fields such as URLs and headers.
+can be set under “Settings”; after that `/admin` shows a sign-in page, and the sign-in
+lasts 30 days or until you sign out. After a server restart you sign in again. Scripts
+can still call `/api` with HTTP Basic Auth (any user name). Displays stay reachable
+without signing in but never receive secret configuration fields such as URLs and headers.
+
+Messages, confirmations and hints about input are shown by the admin interface itself, in
+its own language; it does not use the browser's dialog boxes.
 
 Lumicore only speaks HTTP. For access from outside the home network, put a reverse proxy
 with TLS in front of it.

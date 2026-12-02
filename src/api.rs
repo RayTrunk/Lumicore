@@ -1,9 +1,9 @@
-use argon2::password_hash::rand_core::OsRng;
+use argon2::password_hash::rand_core::{OsRng, RngCore};
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
-use axum::http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
-use axum::http::StatusCode;
+use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
@@ -53,13 +53,21 @@ pub fn router() -> Router<AppState> {
 
 // ------------------------------------------------------------- Anmeldung
 
-/// Schützt Admin-Oberfläche und API per HTTP Basic Auth, sobald ein Passwort gesetzt ist.
+const SESSION_COOKIE: &str = "lumicore_session";
+const SESSION_SECS: i64 = 30 * 24 * 3600;
+const MAX_SESSIONS: usize = 64;
+
+/// Schützt Admin-Oberfläche und API, sobald ein Passwort gesetzt ist. Angemeldet ist, wer
+/// das Cookie der Anmeldeseite mitbringt oder, etwa aus einem Skript, HTTP Basic Auth sendet.
 pub async fn require_admin(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let hash = match db::get_setting(&state.pool, PASSWORD_KEY).await {
         Ok(Some(hash)) => hash,
         Ok(None) => return next.run(request).await,
         Err(e) => return AppError::from(e).into_response(),
     };
+    if session_token(request.headers()).is_some_and(|token| session_valid(&state, &token)) {
+        return next.run(request).await;
+    }
     let header = request
         .headers()
         .get(AUTHORIZATION)
@@ -70,12 +78,92 @@ pub async fn require_admin(State(state): State<AppState>, request: Request, next
             return next.run(request).await;
         }
     }
-    (
-        StatusCode::UNAUTHORIZED,
-        [(WWW_AUTHENTICATE, "Basic realm=\"Lumicore Admin\", charset=\"UTF-8\"")],
-        "Anmeldung erforderlich",
-    )
-        .into_response()
+    // Bewusst ohne „WWW-Authenticate“: Der Browser soll kein eigenes Anmeldefenster zeigen.
+    if request.method() == Method::GET && request.uri().path() == "/admin" {
+        return crate::embedded("login.html", request.headers());
+    }
+    unauthorized("Anmeldung erforderlich")
+}
+
+fn unauthorized(message: &str) -> Response {
+    (StatusCode::UNAUTHORIZED, Json(json!({ "error": message }))).into_response()
+}
+
+fn session_token(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .find_map(|pair| pair.trim().strip_prefix(SESSION_COOKIE)?.strip_prefix('=').map(str::to_string))
+}
+
+fn session_valid(state: &AppState, token: &str) -> bool {
+    let now = chrono::Utc::now().timestamp();
+    state
+        .sessions
+        .lock()
+        .map(|sessions| sessions.get(token).is_some_and(|&expires| expires > now))
+        .unwrap_or(false)
+}
+
+fn session_cookie(token: &str, max_age: i64) -> String {
+    format!("{SESSION_COOKIE}={token}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Strict")
+}
+
+/// Beginnt eine Sitzung und liefert das Cookie dafür.
+fn start_session(state: &AppState) -> String {
+    let mut random = [0u8; 32];
+    OsRng.fill_bytes(&mut random);
+    let token: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    let now = chrono::Utc::now().timestamp();
+    if let Ok(mut sessions) = state.sessions.lock() {
+        sessions.retain(|_, expires| *expires > now);
+        // Bei sehr vielen Anmeldungen verfällt die älteste Sitzung.
+        while sessions.len() >= MAX_SESSIONS {
+            let Some(oldest) = sessions.iter().min_by_key(|(_, expires)| **expires).map(|(token, _)| token.clone()) else {
+                break;
+            };
+            sessions.remove(&oldest);
+        }
+        sessions.insert(token.clone(), now + SESSION_SECS);
+    }
+    session_cookie(&token, SESSION_SECS)
+}
+
+fn end_all_sessions(state: &AppState) {
+    if let Ok(mut sessions) = state.sessions.lock() {
+        sessions.clear();
+    }
+}
+
+#[derive(Deserialize)]
+pub struct LoginInput {
+    #[serde(default)]
+    password: String,
+}
+
+/// `POST /api/login` – prüft das Passwort der Anmeldeseite und beginnt eine Sitzung.
+pub async fn login(State(state): State<AppState>, Json(input): Json<LoginInput>) -> AppResult<Response> {
+    let Some(hash) = db::get_setting(&state.pool, PASSWORD_KEY).await? else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    // Argon2 ist absichtlich teuer und gehört nicht auf einen Async-Worker.
+    let ok = tokio::task::spawn_blocking(move || verify_password(&input.password, &hash))
+        .await
+        .unwrap_or(false);
+    if !ok {
+        return Ok(unauthorized("Das Passwort stimmt nicht"));
+    }
+    Ok((StatusCode::NO_CONTENT, [(SET_COOKIE, start_session(&state))]).into_response())
+}
+
+/// `POST /api/logout` – beendet die Sitzung dieses Browsers.
+pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let (Some(token), Ok(mut sessions)) = (session_token(&headers), state.sessions.lock()) {
+        sessions.remove(&token);
+    }
+    (StatusCode::NO_CONTENT, [(SET_COOKIE, session_cookie("", 0))]).into_response()
 }
 
 async fn is_authorized(state: &AppState, header: String, hash: String) -> bool {
@@ -219,6 +307,8 @@ async fn update_display(
             "Auf den entfernten Seiten liegen noch Widgets. Bitte zuerst verschieben oder löschen.".into(),
         ));
     }
+    // Eine Suchquelle muss ein Bild liefern können, bevor das Display sie übernimmt.
+    crate::background::ensure(&state, &theme).await.map_err(AppError::BadRequest)?;
     db::update_display(&state.pool, id, &slug, &name, &theme).await?;
 
     // Widgets, die nach einer Rasteränderung überstehen würden, zurück ins Raster holen.
@@ -529,6 +619,10 @@ async fn settings_json(state: &AppState) -> AppResult<Value> {
         // Vorbelegung für das Verbinden weiterer Microsoft-Konten.
         "ms_client_id": db::get_setting(&state.pool, "ms_client_id").await?.unwrap_or_default(),
         "ms_tenant": db::get_setting(&state.pool, "ms_tenant").await?.unwrap_or_else(|| "common".into()),
+        // API-Schlüssel der Bildquellen; nur die Verwaltung bekommt sie zu sehen.
+        "unsplash_key": db::get_setting(&state.pool, "unsplash_key").await?.unwrap_or_default(),
+        "flickr_key": db::get_setting(&state.pool, "flickr_key").await?.unwrap_or_default(),
+        "europeana_key": db::get_setting(&state.pool, "europeana_key").await?.unwrap_or_default(),
     }))
 }
 
@@ -553,6 +647,14 @@ pub const LANGUAGES: &[&str] = &["auto", "de", "en"];
 /// Die eingestellte Sprache der Oberfläche, für Verwaltung und Displays.
 pub async fn language(pool: &sqlx::SqlitePool) -> AppResult<String> {
     Ok(db::get_setting(pool, "language").await?.unwrap_or_else(|| "auto".into()))
+}
+
+pub(crate) fn clean_api_key(raw: &str) -> AppResult<String> {
+    let key = raw.trim();
+    if key.chars().count() > 200 || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(AppError::BadRequest("Der API-Schlüssel enthält unerlaubte Zeichen oder ist zu lang".into()));
+    }
+    Ok(key.to_string())
 }
 
 pub(crate) fn clean_units(units: &str) -> AppResult<&str> {
@@ -591,12 +693,19 @@ struct SettingsInput {
     units: Option<String>,
     #[serde(default)]
     language: Option<String>,
+    /// API-Schlüssel der Bildquellen; ein leerer Wert entfernt den Schlüssel.
+    #[serde(default)]
+    unsplash_key: Option<String>,
+    #[serde(default)]
+    flickr_key: Option<String>,
+    #[serde(default)]
+    europeana_key: Option<String>,
     /// Fehlt das Feld, bleibt das Passwort unverändert; ein leerer Wert entfernt es.
     #[serde(default)]
     admin_password: Option<String>,
 }
 
-async fn update_settings(State(state): State<AppState>, Json(input): Json<SettingsInput>) -> AppResult<Json<Value>> {
+async fn update_settings(State(state): State<AppState>, Json(input): Json<SettingsInput>) -> AppResult<Response> {
     if let Some(timezone) = input.timezone.as_deref() {
         store_timezone(&state, clean_timezone(timezone)?).await?;
     }
@@ -615,9 +724,37 @@ async fn update_settings(State(state): State<AppState>, Json(input): Json<Settin
             }
         }
     }
+    let mut keys_changed = false;
+    for (source, value) in [
+        ("unsplash", &input.unsplash_key),
+        ("flickr", &input.flickr_key),
+        ("europeana", &input.europeana_key),
+    ] {
+        let Some(value) = value else { continue };
+        let key = clean_api_key(value)?;
+        let name = crate::background::key_setting(source);
+        if db::get_setting(&state.pool, &name).await?.unwrap_or_default() == key {
+            continue;
+        }
+        if key.is_empty() {
+            db::delete_setting(&state.pool, &name).await?;
+        } else {
+            db::set_setting(&state.pool, &name, &key).await?;
+        }
+        keys_changed = true;
+    }
+    if keys_changed {
+        // Mit einem neuen Schlüssel lassen sich ausstehende Bilder sofort holen.
+        tokio::spawn({
+            let state = state.clone();
+            async move { crate::background::refresh(&state).await }
+        });
+    }
+    let mut cookie = None;
     if let Some(password) = input.admin_password {
         if password.is_empty() {
             db::delete_setting(&state.pool, PASSWORD_KEY).await?;
+            end_all_sessions(&state);
         } else {
             if password.chars().count() < 4 {
                 return Err(AppError::BadRequest("Das Passwort muss mindestens 4 Zeichen lang sein".into()));
@@ -626,9 +763,16 @@ async fn update_settings(State(state): State<AppState>, Json(input): Json<Settin
                 .await
                 .map_err(|e| AppError::Internal(e.into()))??;
             db::set_setting(&state.pool, PASSWORD_KEY, &hash).await?;
+            // Alle anderen Browser müssen sich neu anmelden; dieser bleibt angemeldet.
+            end_all_sessions(&state);
+            cookie = Some(start_session(&state));
         }
     }
-    Ok(Json(settings_json(&state).await?))
+    let body = Json(settings_json(&state).await?);
+    Ok(match cookie {
+        Some(cookie) => ([(SET_COOKIE, cookie)], body).into_response(),
+        None => body.into_response(),
+    })
 }
 
 // ------------------------------------------------------- Ersteinrichtung

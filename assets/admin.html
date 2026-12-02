@@ -16,6 +16,7 @@
     <a id="open-display" class="btn ghost" target="_blank" rel="noopener">Display öffnen</a>
     <button id="open-accounts" class="btn ghost" type="button">Konten</button>
     <button id="open-settings" class="btn ghost" type="button">Einstellungen</button>
+    <button id="logout" class="btn ghost" type="button" hidden>Abmelden</button>
   </header>
 
   <main class="workspace">
@@ -32,7 +33,7 @@
   </main>
 
   <dialog id="settings-dialog" class="dialog">
-    <form id="settings-form" method="dialog">
+    <form id="settings-form" method="dialog" novalidate>
       <h2>Einstellungen</h2>
       <label class="field">
         <span>Zeitzone</span>
@@ -66,8 +67,24 @@
         <span>Passwortschutz entfernen</span>
       </label>
       <fieldset class="layout">
+        <legend>Bildquellen</legend>
+        <small>Für Hintergrundbilder von Unsplash, Flickr und Europeana verlangt der jeweilige Dienst einen eigenen API-Schlüssel. Die README beschreibt, woher man ihn bekommt.</small>
+        <label class="field">
+          <span>Unsplash – Access Key</span>
+          <input name="unsplash_key" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>Flickr – API-Schlüssel</span>
+          <input name="flickr_key" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>Europeana – API-Schlüssel</span>
+          <input name="europeana_key" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false">
+        </label>
+      </fieldset>
+      <fieldset class="layout">
         <legend>Sicherung</legend>
-        <small>Enthält alle Displays, Widgets, Fotos, Konten und Einstellungen samt Kalender-Adressen, Passwörtern und Token, aber nicht das Admin-Passwort. Die Datei gehört deshalb an einen sicheren Ort.</small>
+        <small>Enthält alle Displays, Widgets, Fotos, Konten und Einstellungen samt Kalender-Adressen, Passwörtern, Token und API-Schlüsseln, aber nicht das Admin-Passwort. Die Datei gehört deshalb an einen sicheren Ort.</small>
         <div class="actions">
           <a class="btn" href="/api/export" download>Exportieren</a>
           <button class="btn" type="button" id="import-pick">Importieren …</button>
@@ -91,6 +108,14 @@
     </div>
   </dialog>
 
+  <dialog id="confirm-dialog" class="dialog" aria-labelledby="confirm-text">
+    <p id="confirm-text" class="confirm-text" translate="no"></p>
+    <div class="actions">
+      <button class="btn" type="button" data-choice="cancel" autofocus>Abbrechen</button>
+      <button class="btn danger" type="button" data-choice="ok" id="confirm-ok">Löschen</button>
+    </div>
+  </dialog>
+
   <dialog id="accounts-dialog" class="dialog wide" aria-labelledby="accounts-title">
     <h2 id="accounts-title">Konten</h2>
     <p class="muted">Ein Konto wird einmal verbunden. Danach wählen die Widgets daraus ihre Kalender, Listen oder Entitäten.</p>
@@ -98,7 +123,7 @@
 
     <details class="fold" id="caldav-fold">
       <summary>iCloud oder anderen CalDAV-Server verbinden</summary>
-      <form id="caldav-form">
+      <form id="caldav-form" novalidate>
         <label class="field">
           <span>Anbieter</span>
           <select name="preset">
@@ -132,7 +157,7 @@
 
     <details class="fold" id="ms-fold">
       <summary>Microsoft 365 oder Outlook verbinden</summary>
-      <form id="ms-form">
+      <form id="ms-form" novalidate>
         <label class="field">
           <span>Anwendungs-ID</span>
           <input name="client_id" autocomplete="off" autocapitalize="none" required placeholder="00000000-0000-0000-0000-000000000000">
@@ -155,7 +180,7 @@
 
     <details class="fold" id="ha-fold">
       <summary>Home Assistant verbinden</summary>
-      <form id="ha-form">
+      <form id="ha-form" novalidate>
         <label class="field">
           <span>Adresse</span>
           <input name="url" type="url" inputmode="url" autocomplete="off" required placeholder="http://homeassistant.local:8123">
@@ -190,7 +215,7 @@
   </dialog>
 
   <dialog id="setup-dialog" class="dialog" aria-labelledby="setup-title">
-    <form id="setup-form" method="dialog">
+    <form id="setup-form" method="dialog" novalidate>
       <h2 id="setup-title">Willkommen bei Lumicore</h2>
       <p class="muted">Drei Angaben, dann steht ein erstes Layout mit Uhr, Wetter und Kalender. Alles lässt sich später ändern.</p>
       <div class="field">

@@ -57,6 +57,15 @@ pub struct BackupAccount {
 pub struct BackupSettings {
     pub timezone: String,
     pub units: String,
+    /// Die folgenden Felder fehlen in Sicherungen älterer Versionen.
+    #[serde(default)]
+    pub language: String,
+    #[serde(default)]
+    pub unsplash_key: String,
+    #[serde(default)]
+    pub flickr_key: String,
+    #[serde(default)]
+    pub europeana_key: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -106,6 +115,13 @@ pub fn validated(mut backup: Backup) -> AppResult<Backup> {
     }
     backup.settings.timezone = clean_timezone(&backup.settings.timezone)?.to_string();
     clean_units(&backup.settings.units)?;
+    let settings = &mut backup.settings;
+    if !settings.language.is_empty() && !crate::api::LANGUAGES.contains(&settings.language.as_str()) {
+        return Err(bad("Unbekannte Sprache".into()));
+    }
+    for key in [&mut settings.unsplash_key, &mut settings.flickr_key, &mut settings.europeana_key] {
+        *key = crate::api::clean_api_key(key)?;
+    }
     let mut account_ids = HashSet::new();
     for account in &mut backup.accounts {
         let checked = crate::accounts::validated(crate::accounts::Account {
@@ -199,6 +215,10 @@ pub async fn export(State(state): State<AppState>) -> AppResult<Response> {
         settings: BackupSettings {
             timezone: db::get_setting(&state.pool, "timezone").await?.unwrap_or_else(|| "UTC".into()),
             units: db::get_setting(&state.pool, "units").await?.unwrap_or_else(|| "metric".into()),
+            language: db::get_setting(&state.pool, "language").await?.unwrap_or_default(),
+            unsplash_key: db::get_setting(&state.pool, "unsplash_key").await?.unwrap_or_default(),
+            flickr_key: db::get_setting(&state.pool, "flickr_key").await?.unwrap_or_default(),
+            europeana_key: db::get_setting(&state.pool, "europeana_key").await?.unwrap_or_default(),
         },
         accounts: db::list_accounts(&state.pool)
             .await?

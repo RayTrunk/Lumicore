@@ -99,13 +99,24 @@ Schrift lesbar bleibt. Die Bilder von Wikimedia Commons sind frei lizenziert und
 den eingeblendeten Bildnachweis. Die Bilder von Bing sind urheberrechtlich geschützt und
 nur als Hintergrund zum privaten Gebrauch gedacht.
 
+Dazu kommen drei Quellen, die täglich ein anderes Bild zu einem Suchbegriff liefern. Jede
+verlangt einen eigenen API-Schlüssel, der unter „Einstellungen“ bei „Bildquellen“
+eingetragen wird; beim Speichern des Displays prüft Lumicore, ob die Quelle ein Bild liefert.
+
+| Quelle | Schlüssel | Hinweise |
+| --- | --- | --- |
+| Europeana | Kostenloser „Personal API key“ im Europeana-Konto unter „Manage API keys“ | Nur frei verwendbare Werke (Public Domain, CC0, CC BY, CC BY-SA) aus europäischen Museen und Archiven. Die Bilder liegen bei den Einrichtungen; Dateien über 15 MB werden übersprungen. |
+| Flickr | API-Schlüssel aus dem „App Garden“; Flickr vergibt neue Schlüssel nach eigener Angabe nur noch an Pro-Konten | Nur frei lizenzierte Fotos im Querformat. Dieses Produkt nutzt die Flickr-API, ist aber nicht von SmugMug, Inc. unterstützt oder zertifiziert. |
+| Unsplash | „Access Key“ einer eigenen Anwendung unter unsplash.com/developers | Unsplash verlangt, dass Bilder direkt von seinen Servern geladen werden; das Display holt das Bild deshalb selbst. Die API-Richtlinien sehen keine automatischen Hintergrundbild-Anwendungen vor. Ob die eigene Nutzung dazu passt, muss jeder selbst prüfen. |
+
 Der Browser spricht nicht mit Drittanbietern. Der Server ruft alle Quellen ab, speichert den
 letzten gültigen Stand in SQLite und sendet Änderungen per WebSocket an die Displays.
 Fällt eine Quelle aus, bleibt der letzte Stand sichtbar.
 
-Die einzige Ausnahme ist das Webseiten-Widget: Dort lädt das Display die eingetragene
-Adresse selbst, in einem abgeschotteten Rahmen, der das Display nicht wegnavigieren kann.
-Seiten, die das Einbetten verbieten (`X-Frame-Options`, `frame-ancestors`), bleiben leer.
+Es gibt zwei Ausnahmen. Beim Webseiten-Widget lädt das Display die eingetragene Adresse
+selbst, in einem abgeschotteten Rahmen, der das Display nicht wegnavigieren kann. Seiten,
+die das Einbetten verbieten (`X-Frame-Options`, `frame-ancestors`), bleiben leer. Und ein
+Hintergrundbild von Unsplash lädt das Display direkt von `images.unsplash.com`.
 
 ## Konten: Kalender, Aufgaben und Home Assistant
 
@@ -154,16 +165,22 @@ Unter „Einstellungen“ lässt sich alles als ZIP-Archiv exportieren und wiede
 Displays, Widgets und Einstellungen und legt die Fotos wieder ab; verbundene Displays
 laden sich danach neu. Die reine `lumicore.json` wird ebenfalls angenommen, dann ohne Fotos.
 
-Das Archiv enthält Kalender-Adressen, Zugangsdaten der Widgets sowie die verbundenen
-Konten samt Passwörtern und Token, aber nicht das Admin-Passwort. Der Server baut und liest es im Arbeitsspeicher; eine Sicherung darf
+Das Archiv enthält Kalender-Adressen, Zugangsdaten der Widgets, die API-Schlüssel der
+Bildquellen sowie die verbundenen Konten samt Passwörtern und Token, aber nicht das
+Admin-Passwort. Der Server baut und liest es im Arbeitsspeicher; eine Sicherung darf
 höchstens 1 GB groß sein.
 
 ## Sicherheit
 
 Die Verwaltung ist ohne Passwort für jeden im Netzwerk offen. Ein Passwort lässt sich unter
-„Einstellungen“ setzen; danach verlangen `/admin` und `/api` HTTP Basic Auth (Benutzername
-beliebig). Displays bleiben ohne Anmeldung erreichbar, erhalten aber keine geheimen
+„Einstellungen“ setzen; danach zeigt `/admin` eine Anmeldeseite, und die Anmeldung gilt
+30 Tage oder bis zum Abmelden. Nach einem Neustart des Servers meldet man sich neu an.
+Skripte können `/api` weiterhin mit HTTP Basic Auth ansprechen (Benutzername beliebig).
+Displays bleiben ohne Anmeldung erreichbar, erhalten aber keine geheimen
 Konfigurationsfelder wie URLs und Header.
+
+Meldungen, Rückfragen und Hinweise zu Eingaben zeigt die Verwaltung selbst an, in ihrer
+eigenen Sprache; Dialogfenster des Browsers verwendet sie nicht.
 
 Lumicore spricht nur HTTP. Für Zugriff von außerhalb des Heimnetzes gehört ein
 Reverse-Proxy mit TLS davor.

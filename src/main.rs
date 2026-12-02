@@ -12,6 +12,7 @@ mod msgraph;
 mod widgets;
 mod ws;
 
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -22,7 +23,7 @@ use axum::extract::{Path, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::Router;
 use clap::Parser;
 use qrcode::render::svg;
@@ -73,6 +74,9 @@ pub struct AppState {
     pub info: Arc<ServerInfo>,
     /// Zuletzt erfolgreich geprüfte Kombination aus Authorization-Header und Passwort-Hash.
     pub auth_cache: Arc<Mutex<Option<(String, String)>>>,
+    /// Sitzungen der Anmeldeseite: Kennung des Cookies und Ablaufzeit (Unix-Sekunden).
+    /// Sie leben nur im Arbeitsspeicher; nach einem Neustart meldet man sich neu an.
+    pub sessions: Arc<Mutex<HashMap<String, i64>>>,
     /// Ordner für hochgeladene Fotos, neben der Datenbank.
     pub media_dir: Arc<PathBuf>,
 }
@@ -124,6 +128,7 @@ async fn main() -> anyhow::Result<()> {
             boot_id: chrono::Utc::now().timestamp_millis().to_string(),
         }),
         auth_cache: Arc::new(Mutex::new(None)),
+        sessions: Arc::new(Mutex::new(HashMap::new())),
         media_dir: Arc::new(cli.db.with_extension("media")),
     };
     // Fotos gelöschter Widgets entfernen, falls der Server beim letzten Mal vorher beendet wurde.
@@ -164,6 +169,9 @@ fn router(state: AppState) -> Router {
         .route("/assets/{*path}", get(asset))
         .route("/media/{name}", get(media::serve))
         .route("/healthz", get(|| async { "ok" }))
+        // Die Anmeldung selbst muss ohne Anmeldung erreichbar sein.
+        .route("/api/login", post(api::login))
+        .route("/api/logout", post(api::logout))
         .merge(admin)
         .with_state(state)
 }
@@ -198,7 +206,7 @@ async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Response {
 }
 
 /// Liefert eine in die Binary eingebettete Datei aus, mit ETag für schnelle Wiederaufrufe.
-fn embedded(path: &str, headers: &HeaderMap) -> Response {
+pub(crate) fn embedded(path: &str, headers: &HeaderMap) -> Response {
     let Some(file) = Assets::get(path) else {
         return StatusCode::NOT_FOUND.into_response();
     };
