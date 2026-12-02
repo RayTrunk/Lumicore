@@ -187,8 +187,15 @@ and reads it in memory; a backup may be at most 1 GB.
 
 ## Security
 
-Without a password the admin interface is open to everyone on the network. A password
-can be set under “Settings”; after that `/admin` shows a sign-in page, and the sign-in
+As long as no password is set, the admin interface is open only to the device the server
+runs on (`http://localhost:8080/admin`). Every other device sees a page for setting the
+admin password instead; that takes the setup code the server writes to its log at startup
+(console window or `journalctl -u lumicore`). Behind a reverse proxy the device itself
+counts as “another device” too. The server rejects state-changing requests triggered by
+a foreign website.
+
+The password can be changed under “Settings”; with a password `/admin` shows a sign-in
+page, and the sign-in
 lasts 30 days or until you sign out. After a server restart you sign in again. Scripts
 can still call `/api` with HTTP Basic Auth (any user name). Displays stay reachable
 without signing in but never receive secret configuration fields such as URLs and headers.

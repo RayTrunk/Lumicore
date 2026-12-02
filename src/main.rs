@@ -79,6 +79,8 @@ pub struct AppState {
     pub sessions: Arc<Mutex<HashMap<String, i64>>>,
     /// Ordner für hochgeladene Fotos, neben der Datenbank.
     pub media_dir: Arc<PathBuf>,
+    /// Damit legt ein anderes Gerät das erste Admin-Passwort fest; steht nur im Protokoll.
+    pub setup_code: Arc<String>,
 }
 
 #[tokio::main]
@@ -130,6 +132,7 @@ async fn main() -> anyhow::Result<()> {
         auth_cache: Arc::new(Mutex::new(None)),
         sessions: Arc::new(Mutex::new(HashMap::new())),
         media_dir: Arc::new(cli.db.with_extension("media")),
+        setup_code: Arc::new(api::new_setup_code()),
     };
     // Fotos gelöschter Widgets entfernen, falls der Server beim letzten Mal vorher beendet wurde.
     tokio::spawn({
@@ -146,8 +149,17 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("Lumicore {} läuft", env!("CARGO_PKG_VERSION"));
     tracing::info!("Display: {base_url}/");
     tracing::info!("Admin:   {admin_url}");
+    if !api::has_password(&pool).await? {
+        tracing::warn!(
+            "Es ist kein Admin-Passwort gesetzt. Die Verwaltung ist nur von diesem Gerät aus offen \
+             (http://localhost:{}/admin). Einrichtungscode für andere Geräte: {}",
+            cli.port,
+            state.setup_code
+        );
+    }
 
-    axum::serve(listener, router(state))
+    // Die Adresse der Gegenstelle entscheidet, ob eine Anfrage vom Gerät selbst kommt.
+    axum::serve(listener, router(state).into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(shutdown(broker))
         .await
         .context("Webserver wurde unerwartet beendet")?;
@@ -172,7 +184,10 @@ fn router(state: AppState) -> Router {
         // Die Anmeldung selbst muss ohne Anmeldung erreichbar sein.
         .route("/api/login", post(api::login))
         .route("/api/logout", post(api::logout))
+        // Erstes Passwort von einem anderen Gerät aus; verlangt den Einrichtungscode.
+        .route("/api/setup-password", post(api::first_password))
         .merge(admin)
+        .layer(axum::middleware::from_fn(api::same_origin_only))
         .with_state(state)
 }
 

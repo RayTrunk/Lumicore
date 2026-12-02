@@ -1890,3 +1890,7 @@ body.login {
   margin: 0 0 18px;
   font-size: 22px;
 }
+
+.login-card .hint {
+  margin: 0 0 16px;
+}

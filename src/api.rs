@@ -1,8 +1,11 @@
+use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
+
 use argon2::password_hash::rand_core::{OsRng, RngCore};
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
-use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
-use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State};
+use axum::http::header::{AUTHORIZATION, COOKIE, HOST, ORIGIN, SET_COOKIE};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -57,12 +60,24 @@ const SESSION_COOKIE: &str = "lumicore_session";
 const SESSION_SECS: i64 = 30 * 24 * 3600;
 const MAX_SESSIONS: usize = 64;
 
-/// Schützt Admin-Oberfläche und API, sobald ein Passwort gesetzt ist. Angemeldet ist, wer
-/// das Cookie der Anmeldeseite mitbringt oder, etwa aus einem Skript, HTTP Basic Auth sendet.
+/// Schützt Admin-Oberfläche und API. Angemeldet ist, wer das Cookie der Anmeldeseite
+/// mitbringt oder, etwa aus einem Skript, HTTP Basic Auth sendet.
+///
+/// Solange kein Passwort gesetzt ist, steht die Verwaltung nur dem Gerät selbst offen.
+/// Alle anderen legen zuerst mit dem Einrichtungscode aus dem Protokoll ein Passwort fest.
 pub async fn require_admin(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let hash = match db::get_setting(&state.pool, PASSWORD_KEY).await {
         Ok(Some(hash)) => hash,
-        Ok(None) => return next.run(request).await,
+        Ok(None) => {
+            let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|info| info.0);
+            if is_local(peer, request.headers()) {
+                return next.run(request).await;
+            }
+            if request.method() == Method::GET && request.uri().path() == "/admin" {
+                return crate::embedded("setup.html", request.headers());
+            }
+            return unauthorized("Zuerst ein Admin-Passwort festlegen");
+        }
         Err(e) => return AppError::from(e).into_response(),
     };
     if session_token(request.headers()).is_some_and(|token| session_valid(&state, &token)) {
@@ -87,6 +102,112 @@ pub async fn require_admin(State(state): State<AppState>, request: Request, next
 
 fn unauthorized(message: &str) -> Response {
     (StatusCode::UNAUTHORIZED, Json(json!({ "error": message }))).into_response()
+}
+
+/// Kommt die Anfrage vom Gerät, auf dem der Server läuft?
+///
+/// Die Gegenstelle muss eine Loopback-Adresse sein. Das allein genügt nicht: Hinter einem
+/// Reverse-Proxy auf demselben Gerät sähe jeder Besucher so aus, deshalb zählen Anfragen
+/// mit Weiterleitungs-Headern nicht. Und eine fremde Webseite kann ihren Namen auf
+/// 127.0.0.1 zeigen lassen (DNS-Rebinding), deshalb muss auch der Host-Header lokal sein.
+fn is_local(peer: Option<SocketAddr>, headers: &HeaderMap) -> bool {
+    if !peer.is_some_and(|peer| peer.ip().to_canonical().is_loopback()) {
+        return false;
+    }
+    const FORWARDED: [&str; 4] = ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip"];
+    if FORWARDED.iter().any(|name| headers.contains_key(*name)) {
+        return false;
+    }
+    headers
+        .get(HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(host_of)
+        .is_some_and(|host| host.eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()))
+}
+
+/// Der Rechnername aus „name:port“, „1.2.3.4:port“ oder „[::1]:port“.
+fn host_of(authority: &str) -> &str {
+    if let Some(rest) = authority.strip_prefix('[') {
+        return rest.split(']').next().unwrap_or(rest);
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => host,
+        _ => authority,
+    }
+}
+
+/// Stammt die Anfrage von einer Seite dieses Servers? Browser senden bei ändernden
+/// Anfragen den Origin-Header mit; fehlt er, kommt die Anfrage aus einem Skript oder
+/// Werkzeug und nicht von einer fremden Webseite.
+fn same_origin(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(ORIGIN) else {
+        return true;
+    };
+    let Some(authority) = origin.to_str().ok().and_then(|origin| origin.split_once("://")).map(|(_, rest)| rest) else {
+        return false;
+    };
+    // Ein Reverse-Proxy, der den Host-Header ersetzt, nennt den ursprünglichen Namen hier.
+    // Eine fremde Webseite kann diesen Header nicht setzen, ohne am CORS-Vorabtest zu scheitern.
+    [HOST.as_str(), "x-forwarded-host"]
+        .iter()
+        .filter_map(|name| headers.get(*name)?.to_str().ok())
+        .any(|host| host.eq_ignore_ascii_case(authority))
+}
+
+/// Weist ändernde Anfragen ab, die eine fremde Webseite im Browser eines Besuchers
+/// ausgelöst hat. Gilt für den ganzen Server, unabhängig von der Anmeldung.
+pub async fn same_origin_only(request: Request, next: Next) -> Response {
+    let reads = [Method::GET, Method::HEAD, Method::OPTIONS].contains(request.method());
+    if !reads && !same_origin(request.headers()) {
+        tracing::warn!("Anfrage einer fremden Webseite abgelehnt: {} {}", request.method(), request.uri().path());
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Anfragen von fremden Webseiten sind nicht erlaubt" })),
+        )
+            .into_response();
+    }
+    next.run(request).await
+}
+
+/// Der Einrichtungscode gilt bis zum nächsten Serverstart. Er steht nur im Protokoll und
+/// belegt damit, dass jemand Zugriff auf das Gerät hat.
+pub fn new_setup_code() -> String {
+    // Ohne I, O, 0 und 1, die sich beim Abtippen verwechseln lassen.
+    const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut random = [0u8; 8];
+    OsRng.fill_bytes(&mut random);
+    let code: String = random.iter().map(|b| ALPHABET[usize::from(b & 31)] as char).collect();
+    format!("{}-{}", &code[..4], &code[4..])
+}
+
+/// Vergleicht ohne Rücksicht auf Groß- und Kleinschreibung und Trennzeichen, und ohne
+/// beim ersten falschen Zeichen abzubrechen.
+fn code_matches(given: &str, expected: &str) -> bool {
+    let clean = |text: &str| -> Vec<u8> {
+        text.bytes().filter(u8::is_ascii_alphanumeric).map(|b| b.to_ascii_uppercase()).collect()
+    };
+    let (given, expected) = (clean(given), clean(expected));
+    !expected.is_empty()
+        && given.len() == expected.len()
+        && given.iter().zip(&expected).fold(0, |diff, (a, b)| diff | (a ^ b)) == 0
+}
+
+pub async fn has_password(pool: &sqlx::SqlitePool) -> AppResult<bool> {
+    Ok(db::get_setting(pool, PASSWORD_KEY).await?.is_some())
+}
+
+/// Prüft und speichert ein neues Admin-Passwort. Alle Sitzungen enden; zurück kommt das
+/// Cookie einer neuen Sitzung für den Browser, der das Passwort gesetzt hat.
+async fn store_password(state: &AppState, password: String) -> AppResult<String> {
+    if password.chars().count() < 4 {
+        return Err(AppError::BadRequest("Das Passwort muss mindestens 4 Zeichen lang sein".into()));
+    }
+    let hash = tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .map_err(|e| AppError::Internal(e.into()))??;
+    db::set_setting(&state.pool, PASSWORD_KEY, &hash).await?;
+    end_all_sessions(state);
+    Ok(start_session(state))
 }
 
 fn session_token(headers: &HeaderMap) -> Option<String> {
@@ -164,6 +285,31 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Respon
         sessions.remove(&token);
     }
     (StatusCode::NO_CONTENT, [(SET_COOKIE, session_cookie("", 0))]).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct FirstPasswordInput {
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    password: String,
+}
+
+/// `POST /api/setup-password` – legt von einem anderen Gerät aus das erste Admin-Passwort
+/// fest. Erlaubt nur, solange keines gesetzt ist, und nur mit dem Einrichtungscode.
+pub async fn first_password(State(state): State<AppState>, Json(input): Json<FirstPasswordInput>) -> AppResult<Response> {
+    if has_password(&state.pool).await? {
+        return Err(AppError::Conflict("Es ist bereits ein Admin-Passwort festgelegt".into()));
+    }
+    if !code_matches(&input.code, &state.setup_code) {
+        tracing::warn!("Falscher Einrichtungscode beim Festlegen des Admin-Passworts");
+        // Bremst das Durchprobieren.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        return Ok(unauthorized("Der Einrichtungscode stimmt nicht"));
+    }
+    let cookie = store_password(&state, input.password).await?;
+    tracing::info!("Admin-Passwort mit dem Einrichtungscode festgelegt");
+    Ok((StatusCode::NO_CONTENT, [(SET_COOKIE, cookie)]).into_response())
 }
 
 async fn is_authorized(state: &AppState, header: String, hash: String) -> bool {
@@ -755,17 +901,14 @@ async fn update_settings(State(state): State<AppState>, Json(input): Json<Settin
         if password.is_empty() {
             db::delete_setting(&state.pool, PASSWORD_KEY).await?;
             end_all_sessions(&state);
+            tracing::warn!(
+                "Admin-Passwort entfernt. Die Verwaltung ist nur noch von diesem Gerät aus offen; \
+                 Einrichtungscode für andere Geräte: {}",
+                state.setup_code
+            );
         } else {
-            if password.chars().count() < 4 {
-                return Err(AppError::BadRequest("Das Passwort muss mindestens 4 Zeichen lang sein".into()));
-            }
-            let hash = tokio::task::spawn_blocking(move || hash_password(&password))
-                .await
-                .map_err(|e| AppError::Internal(e.into()))??;
-            db::set_setting(&state.pool, PASSWORD_KEY, &hash).await?;
             // Alle anderen Browser müssen sich neu anmelden; dieser bleibt angemeldet.
-            end_all_sessions(&state);
-            cookie = Some(start_session(&state));
+            cookie = Some(store_password(&state, password).await?);
         }
     }
     let body = Json(settings_json(&state).await?);
@@ -916,6 +1059,64 @@ mod tests {
         }
         assert_eq!(rects[1].grid_x + rects[1].grid_w, 12);
         assert_eq!(rects[2].grid_y + rects[2].grid_h, 8);
+    }
+
+    fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        pairs.iter().map(|(name, value)| (name.parse().unwrap(), value.parse().unwrap())).collect()
+    }
+
+    #[test]
+    fn only_the_device_itself_counts_as_local() {
+        let loopback: SocketAddr = "127.0.0.1:50000".parse().unwrap();
+        let lan: SocketAddr = "192.168.1.20:50000".parse().unwrap();
+        assert!(is_local(Some(loopback), &headers(&[("host", "localhost:8080")])));
+        assert!(is_local(Some(loopback), &headers(&[("host", "127.0.0.1:8080")])));
+        assert!(is_local(Some("[::1]:50000".parse().unwrap()), &headers(&[("host", "[::1]:8080")])));
+        assert!(is_local(Some("[::ffff:127.0.0.1]:50000".parse().unwrap()), &headers(&[("host", "localhost")])));
+
+        // Ein anderes Gerät im Netz, auch wenn es einen lokalen Host-Header vortäuscht.
+        assert!(!is_local(Some(lan), &headers(&[("host", "192.168.1.5:8080")])));
+        assert!(!is_local(Some(lan), &headers(&[("host", "localhost:8080")])));
+        // Ohne bekannte Gegenstelle im Zweifel nicht lokal.
+        assert!(!is_local(None, &headers(&[("host", "localhost:8080")])));
+        // DNS-Rebinding: fremder Name, der auf 127.0.0.1 zeigt.
+        assert!(!is_local(Some(loopback), &headers(&[("host", "evil.example:8080")])));
+        assert!(!is_local(Some(loopback), &headers(&[])));
+        // Reverse-Proxy auf demselben Gerät.
+        assert!(!is_local(Some(loopback), &headers(&[("host", "localhost:8080"), ("x-forwarded-for", "203.0.113.9")])));
+        assert!(!is_local(Some(loopback), &headers(&[("host", "localhost"), ("forwarded", "for=203.0.113.9")])));
+    }
+
+    #[test]
+    fn foreign_pages_fail_the_origin_check() {
+        // Skripte und Werkzeuge senden keinen Origin-Header.
+        assert!(same_origin(&headers(&[("host", "192.168.1.5:8080")])));
+        assert!(same_origin(&headers(&[("host", "192.168.1.5:8080"), ("origin", "http://192.168.1.5:8080")])));
+        assert!(same_origin(&headers(&[("host", "Lumi.local"), ("origin", "https://lumi.local")])));
+        assert!(same_origin(&headers(&[
+            ("host", "127.0.0.1:8080"),
+            ("x-forwarded-host", "lumi.example"),
+            ("origin", "https://lumi.example"),
+        ])));
+
+        assert!(!same_origin(&headers(&[("host", "192.168.1.5:8080"), ("origin", "https://evil.example")])));
+        assert!(!same_origin(&headers(&[("host", "192.168.1.5:8080"), ("origin", "http://192.168.1.5:9000")])));
+        assert!(!same_origin(&headers(&[("host", "192.168.1.5:8080"), ("origin", "null")])));
+        assert!(!same_origin(&headers(&[("origin", "http://192.168.1.5:8080")])));
+    }
+
+    #[test]
+    fn setup_code_is_typed_forgivingly_but_checked_exactly() {
+        let code = new_setup_code();
+        assert_eq!(code.len(), 9);
+        assert_eq!(code.as_bytes()[4], b'-');
+        assert!(code_matches(&code, &code));
+        assert!(code_matches(&format!(" {} ", code.to_lowercase().replace('-', " ")), &code));
+        assert!(!code_matches("", &code));
+        assert!(!code_matches(&code[..8], &code));
+        assert!(!code_matches("AAAA-AAA1", "AAAA-AAAA"));
+        assert!(!code_matches("", ""));
+        assert_ne!(new_setup_code(), new_setup_code());
     }
 
     #[test]

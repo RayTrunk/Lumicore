@@ -192,8 +192,15 @@ höchstens 1 GB groß sein.
 
 ## Sicherheit
 
-Die Verwaltung ist ohne Passwort für jeden im Netzwerk offen. Ein Passwort lässt sich unter
-„Einstellungen“ setzen; danach zeigt `/admin` eine Anmeldeseite, und die Anmeldung gilt
+Solange kein Passwort gesetzt ist, steht die Verwaltung nur dem Gerät offen, auf dem der
+Server läuft (`http://localhost:8080/admin`). Jedes andere Gerät sieht stattdessen eine
+Seite, auf der es das Admin-Passwort festlegt; dafür braucht es den Einrichtungscode, den
+der Server beim Start ins Protokoll schreibt (Konsolenfenster oder
+`journalctl -u lumicore`). Hinter einem Reverse-Proxy gilt auch das Gerät selbst als
+„anderes Gerät“. Ändernde Anfragen, die eine fremde Webseite auslöst, weist der Server ab.
+
+Das Passwort lässt sich unter
+„Einstellungen“ ändern; mit Passwort zeigt `/admin` eine Anmeldeseite, und die Anmeldung gilt
 30 Tage oder bis zum Abmelden. Nach einem Neustart des Servers meldet man sich neu an.
 Skripte können `/api` weiterhin mit HTTP Basic Auth ansprechen (Benutzername beliebig).
 Displays bleiben ohne Anmeldung erreichbar, erhalten aber keine geheimen
