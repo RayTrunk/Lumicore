@@ -1,6 +1,6 @@
 [package]
 name = "lumicore"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.80"
 description = "Leichtgewichtiges, selbstgehostetes Smart-Display- und Smart-Mirror-Dashboard als einzelne Binary"
