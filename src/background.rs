@@ -1,5 +1,6 @@
 //! Hintergrundbild eines Displays: ein eigenes Foto, ein Bild des Tages (Bing, Wikimedia
-//! Commons) oder täglich ein Bild zu einem Suchbegriff (Unsplash, Flickr, Europeana).
+//! Commons), täglich ein Bild zu einem Suchbegriff (Unsplash, Flickr, Europeana) oder
+//! täglich ein Bild aus einem RSS- oder Atom-Feed.
 //! Der Server lädt die Bilder und liefert sie selbst aus; der Browser des Displays spricht
 //! nicht mit einem Drittanbieter. Die Ausnahme ist Unsplash: Dessen Richtlinien verlangen,
 //! dass das Bild direkt von dort geladen wird.
@@ -17,10 +18,12 @@ use sqlx::SqlitePool;
 use crate::broker::Event;
 use crate::error::{AppError, AppResult};
 use crate::models::{Display, Theme};
-use crate::widgets::read_limited;
+use crate::widgets::{feed, read_limited};
 use crate::{db, media, AppState};
 
-pub const SOURCES: &[&str] = &["none", "upload", "bing", "wikimedia", "unsplash", "flickr", "europeana"];
+pub const SOURCES: &[&str] = &["none", "upload", "bing", "wikimedia", "unsplash", "flickr", "europeana", "feed"];
+/// Quelle „Bild-Feed“: täglich ein Bild aus einem RSS- oder Atom-Feed, dessen Adresse der Nutzer einträgt.
+pub const FEED: &str = "feed";
 /// Quellen, die von sich aus täglich ein neues Bild anbieten.
 const DAILY: &[&str] = &["bing", "wikimedia"];
 /// Quellen, die zu einem Suchbegriff liefern und einen eigenen API-Schlüssel brauchen.
@@ -57,6 +60,7 @@ fn label(source: &str) -> &str {
         "europeana" => "Europeana",
         "bing" => "Bing",
         "wikimedia" => "Wikimedia Commons",
+        "feed" => "Bild-Feed",
         other => other,
     }
 }
@@ -83,13 +87,18 @@ impl Slot {
         } else if SEARCH.contains(&source) {
             let query = clean_query(&theme.bg_query).to_lowercase();
             Some(Slot { source: source.into(), query: if query.is_empty() { DEFAULT_QUERY.into() } else { query } })
+        } else if source == FEED {
+            // Die Adresse des Feeds ist der Bezug; Displays mit demselben Feed teilen sich das Bild.
+            let url = theme.bg_feed.trim();
+            (!url.is_empty()).then(|| Slot { source: source.into(), query: url.into() })
         } else {
             None
         }
     }
 
+    /// Quellen, die bei jeder Anfrage etwas anderes liefern und deshalb nur einmal am Tag gefragt werden.
     fn searched(&self) -> bool {
-        SEARCH.contains(&self.source.as_str())
+        SEARCH.contains(&self.source.as_str()) || self.source == FEED
     }
 
     /// Name der Einstellung, unter der das aktuelle Bild dieses Bezugs vermerkt ist.
@@ -330,6 +339,41 @@ fn europeana_offers(body: &Value) -> Result<Vec<Offer>> {
     Ok(offers)
 }
 
+/// Bilder eines RSS- oder Atom-Feeds als Angebote, beginnend bei einem täglich wechselnden.
+/// Adressen im eigenen Netz gelten nur, wenn auch der Feed dort liegt: Sein Inhalt stammt
+/// von einem Dritten und soll den Server nicht auf interne Dienste zugreifen lassen.
+fn feed_offers(xml: &str, feed_url: &str, seed: usize, today: &str) -> Result<Vec<Offer>> {
+    let base = reqwest::Url::parse(feed_url).map_err(|_| anyhow!("Die Adresse des Bild-Feeds ist ungültig"))?;
+    let (title, images) = feed::images(xml)?;
+    let allowed = |url: &reqwest::Url| {
+        matches!(url.scheme(), "http" | "https") && (url.host_str() == base.host_str() || is_public_address(url.as_str()))
+    };
+    let mut found: Vec<Offer> = images
+        .into_iter()
+        .filter_map(|image| {
+            let urls: Vec<String> = image
+                .urls
+                .iter()
+                .filter_map(|url| base.join(url).ok())
+                .filter(|url| allowed(url))
+                .map(String::from)
+                .collect();
+            (!urls.is_empty()).then(|| Offer {
+                key: today.to_string(),
+                urls,
+                credit: credit_line(&[&image.credit, &title]),
+                hotlink: false,
+            })
+        })
+        .collect();
+    if found.is_empty() {
+        bail!("Der Feed enthält keine Bilder");
+    }
+    let start = seed % found.len();
+    found.rotate_left(start);
+    Ok(found)
+}
+
 async fn api_key(pool: &SqlitePool, source: &str) -> Result<String> {
     db::get_setting(pool, &key_setting(source))
         .await?
@@ -354,9 +398,13 @@ async fn offers(state: &AppState, slot: &Slot, today: &str) -> Result<Vec<Offer>
         _ => {}
     }
 
-    let key = api_key(&state.pool, source).await?;
     // Jeden Tag ein anderer Treffer, aber innerhalb eines Tages immer derselbe.
     let seed = now.date_naive().num_days_from_ce().unsigned_abs() as usize;
+    if source == FEED {
+        let bytes = read_limited(http.get(&slot.query), META_BYTES).await?;
+        return feed_offers(&feed::decode(&bytes), &slot.query, seed, today);
+    }
+    let key = api_key(&state.pool, source).await?;
     let mut found = match source {
         "unsplash" => {
             let auth = format!("Client-ID {key}");
@@ -754,6 +802,30 @@ mod tests {
         assert_eq!(offers[1].credit, "Ada Beispiel · CC BY-SA 4.0 · Europeana");
         assert!(europeana_offers(&json!({ "success": false, "error": "Invalid API key" })).is_err());
         assert!(europeana_offers(&json!({ "success": true, "items": [] })).is_err());
+    }
+
+    #[test]
+    fn feed_offers_rotate_daily_and_stay_outside_the_network() {
+        let xml = r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Galerie</title>
+              <item><media:content url="/bilder/1/base" medium="image" width="1920" /><media:credit>Ada</media:credit></item>
+              <item><enclosure url="http://192.168.1.5/kamera.jpg" type="image/jpeg" /></item>
+              <item><enclosure url="https://bilder.example.net/2.jpg" type="image/jpeg" /></item>
+            </channel></rss>"#;
+        let offers = feed_offers(xml, "https://example.org/feed.php", 0, "2026-12-02").unwrap();
+        assert_eq!(offers.len(), 2);
+        assert_eq!(offers[0].urls, ["https://example.org/bilder/1/base"]);
+        assert_eq!(offers[0].credit, "Ada · Galerie");
+        assert_eq!(offers[0].key, "2026-12-02");
+        assert!(!offers[0].hotlink);
+        assert_eq!(feed_offers(xml, "https://example.org/feed.php", 1, "x").unwrap()[0].urls, ["https://bilder.example.net/2.jpg"]);
+        // Liegt der Feed selbst im Netz, darf er auf Bilder desselben Rechners zeigen.
+        assert_eq!(feed_offers(xml, "http://192.168.1.5/feed", 0, "x").unwrap().len(), 3);
+        assert!(feed_offers("<rss><channel><item><title>x</title></item></channel></rss>", "https://example.org/f", 0, "x").is_err());
+
+        let theme = |url: &str| Theme { bg_source: "feed".into(), bg_feed: url.into(), ..Theme::default() };
+        assert_eq!(Slot::of(&theme(" https://example.org/Feed ")).unwrap().setting(), "background_feed:https://example.org/Feed");
+        assert!(Slot::of(&theme("")).is_none());
+        assert!(Slot::of(&theme("https://example.org/f")).unwrap().searched());
     }
 
     #[test]

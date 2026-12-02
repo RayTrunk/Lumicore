@@ -79,6 +79,12 @@ chromium --kiosk --noerrdialogs "$(lumicore --kiosk-url default)"
 | `photos` | Slideshow of photos uploaded in the admin interface |
 | `text` | Free text in four sizes |
 | `webpage` | Embeds a web page, e.g. a Grafana panel; with zoom and automatic reload |
+| `feed` | Headlines from an RSS or Atom feed, as a list or one at a time |
+| `youtube` | Plays a video, a live stream or a playlist from YouTube, muted and looping by default |
+
+The font is chosen per display. Every widget with text can deviate from it and use a font
+of its own. Lumicore does not ship font files: Inter, Roboto and the other fonts only show
+if they are installed on the display device; otherwise a similar system font is used.
 
 Photos are scaled down in the browser to at most 2560 px on the long edge and then live
 in a folder next to the database (`lumicore.db` → `lumicore.media/`). JPEG, PNG, WebP,
@@ -105,14 +111,22 @@ the display, Lumicore checks that the source delivers an image.
 | Flickr | API key from the “App Garden”; according to Flickr, new keys are only issued to Pro accounts | Only freely licensed landscape photos. This product uses the Flickr API but is not endorsed or certified by SmugMug, Inc. |
 | Unsplash | “Access Key” of your own application at unsplash.com/developers | Unsplash requires images to be loaded directly from its servers, so the display fetches the image itself. The API guidelines do not intend automated wallpaper applications. Whether your use fits them is for you to check. |
 
+One more source is the image feed: you enter the address of an RSS or Atom feed and the
+server downloads a different picture from it every day (`media:content`, enclosures or the
+first image in an entry's text). The author named in the feed appears in the credit.
+Whether the pictures of a feed may be used is for you to check; many feeds show copyrighted
+photos that are at most suitable for private use.
+
 The browser does not talk to third parties. The server fetches all sources, stores the
 last valid state in SQLite and pushes changes to the displays over a WebSocket. If a
 source fails, the last state stays visible.
 
-There are two exceptions. With the web page widget the display loads the configured
+There are three exceptions. With the web page widget the display loads the configured
 address itself, in a sandboxed frame that cannot navigate the display away. Pages that
 forbid embedding (`X-Frame-Options`, `frame-ancestors`) stay blank. And a background image
-from Unsplash is loaded by the display directly from `images.unsplash.com`.
+from Unsplash is loaded by the display directly from `images.unsplash.com`. The YouTube
+widget loads the player from `www.youtube-nocookie.com`; Google thereby learns the IP
+address of the display and the address Lumicore runs at.
 
 ## Accounts: calendars, tasks and Home Assistant
 

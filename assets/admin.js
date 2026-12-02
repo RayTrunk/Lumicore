@@ -733,6 +733,7 @@
                 ['unsplash', 'Unsplash – Foto zum Suchbegriff'],
                 ['flickr', 'Flickr – Foto zum Suchbegriff'],
                 ['europeana', 'Europeana – Werk zum Suchbegriff'],
+                ['feed', 'Bild-Feed – Bilder aus einem RSS- oder Atom-Feed'],
               ],
               t.bg_source || 'none',
             )}</select>`,
@@ -750,6 +751,13 @@
               'Suchbegriff',
               `<input name="bg_query" value="${esc(t.bg_query || '')}" maxlength="80" placeholder="z. B. mountains, sea, forest">`,
               'Jeden Tag kommt ein anderes Bild zu diesem Begriff. Englische Begriffe finden meist mehr. Beim Speichern prüft Lumicore, ob die Quelle ein Bild liefert.',
+            )}
+          </div>
+          <div id="bg-feed-row" hidden>
+            ${field(
+              'Adresse des Feeds',
+              `<input name="bg_feed" type="url" value="${esc(t.bg_feed || '')}" maxlength="500" placeholder="https://example.org/feed.xml">`,
+              'Jeden Tag kommt ein anderes Bild aus dem Feed. Beim Speichern prüft Lumicore, ob er Bilder enthält.',
             )}
           </div>
           <small id="bg-note"></small>
@@ -822,6 +830,7 @@
       unsplash: 'Braucht einen Access Key von Unsplash, einzutragen unter „Einstellungen“. Das Display lädt das Bild direkt von Unsplash, wie es dessen Richtlinien verlangen. Diese Richtlinien sehen die API nicht für automatische Hintergrundbild-Anwendungen vor; die Nutzung liegt in deiner Verantwortung.',
       flickr: 'Braucht einen API-Schlüssel von Flickr, einzutragen unter „Einstellungen“. Lumicore sucht nur unter frei lizenzierten Fotos; der Bildnachweis sollte eingeblendet bleiben. Dieses Produkt nutzt die Flickr-API, ist aber nicht von SmugMug, Inc. unterstützt oder zertifiziert.',
       europeana: 'Braucht einen API-Schlüssel von Europeana, einzutragen unter „Einstellungen“. Lumicore sucht nur unter frei verwendbaren Werken aus europäischen Museen und Archiven; der Bildnachweis sollte eingeblendet bleiben.',
+      feed: 'Der Server liest den Feed und lädt die Bilder, das Display spricht nicht mit der Quelle. Ob die Bilder verwendet werden dürfen, hängt vom Feed ab und liegt in deiner Verantwortung; der Bildnachweis sollte eingeblendet bleiben.',
     };
     const SEARCH_SOURCES = ['unsplash', 'flickr', 'europeana'];
     const syncBackground = () => {
@@ -829,6 +838,7 @@
       $('#bg-upload').hidden = source !== 'upload';
       $('#bg-options').hidden = source === 'none';
       $('#bg-query-row').hidden = !SEARCH_SOURCES.includes(source);
+      $('#bg-feed-row').hidden = source !== 'feed';
       $('#bg-note').textContent = BG_NOTES[source] || '';
       const name = S.display.theme.bg_image;
       $('#bg-thumb').innerHTML = name ? `<div class="thumb"><img src="/media/${esc(name)}" alt="Aktuelles Hintergrundbild"></div>` : '';
@@ -877,6 +887,7 @@
         scale: Number(el.scale.value),
         bg_source: el.bg_source.value,
         bg_query: el.bg_query.value.trim(),
+        bg_feed: el.bg_feed.value.trim(),
         bg_dim: Number(el.bg_dim.value),
         bg_credit: el.bg_credit.checked,
         night_mode: el.night_mode.value,

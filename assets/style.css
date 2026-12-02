@@ -730,6 +730,87 @@ body {
   content: "No text";
 }
 
+/* ------------------------------------------------------------- RSS / Atom */
+
+.feed {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8em;
+  overflow: hidden;
+}
+
+.feed-item {
+  min-width: 0;
+}
+
+.feed-title,
+.feed-sum {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.feed-title {
+  font-weight: 500;
+}
+
+.feed-sum {
+  margin-top: 0.2em;
+  font-size: max(var(--min-font), 0.85em);
+  opacity: 0.75;
+}
+
+.feed-meta {
+  margin-top: 0.2em;
+  font-size: max(var(--min-font), 0.78em);
+  opacity: 0.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.feed-single {
+  justify-content: center;
+}
+
+.feed-single .feed-title {
+  font-size: calc(min(6.5cqw, 17cqh) * min(var(--scale), 1.25));
+  font-weight: 400;
+  line-height: 1.2;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+.feed-single .feed-sum {
+  margin-top: 0.5em;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.feed-single .feed-meta {
+  margin-top: 0.6em;
+}
+
+.stage.has-backdrop .feed-sum,
+.stage.has-backdrop .feed-meta {
+  color: color-mix(in srgb, var(--fg) 86%, var(--bg));
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .feed-single .feed-item {
+    animation: feed-in 0.8s ease;
+  }
+}
+
+@keyframes feed-in {
+  from {
+    opacity: 0;
+  }
+}
+
 /* --------------------------------------------------------------- Webseite */
 
 .webpage {

@@ -636,7 +636,143 @@
     };
   }
 
+  // ------------------------------------------------------------ RSS / Atom
+
+  function feedView(body, widget) {
+    const cfg = widget.config || {};
+    const single = cfg.view === 'single';
+    const root = document.createElement('div');
+    root.className = `feed ${single ? 'feed-single' : 'feed-list'}`;
+    body.append(root);
+    const relative = new Intl.RelativeTimeFormat(LOCALE, { numeric: 'auto', style: 'short' });
+    const age = (iso, now) => {
+      const at = Date.parse(iso);
+      if (!Number.isFinite(at)) return '';
+      const minutes = Math.round((at - now) / 60000);
+      if (Math.abs(minutes) < 60) return relative.format(minutes, 'minute');
+      const hours = Math.round(minutes / 60);
+      return Math.abs(hours) < 24 ? relative.format(hours, 'hour') : relative.format(Math.round(hours / 24), 'day');
+    };
+    const interval = Math.min(Math.max(Number(cfg.interval) || 15, 5), 600) * 1000;
+    let payload = null;
+    let index = 0;
+    let shownAt = 0;
+    let minute = -1;
+
+    const render = (now) => {
+      minute = Math.floor(now / 60000);
+      const items = Array.isArray(payload?.items) ? payload.items : [];
+      if (!items.length) {
+        root.innerHTML = `<div class="w-note">${t('Keine Meldungen')}</div>`;
+        return;
+      }
+      const shown = single ? [items[index % items.length]] : items;
+      root.innerHTML = shown
+        .map((item) => {
+          const meta = [
+            cfg.show_source ? payload.title : '',
+            cfg.show_date !== false && item.published ? age(item.published, now) : '',
+          ].filter(Boolean);
+          return `<article class="feed-item">
+              <div class="feed-title">${esc(item.title)}</div>
+              ${cfg.show_summary && item.summary ? `<div class="feed-sum">${esc(item.summary)}</div>` : ''}
+              ${meta.length ? `<div class="feed-meta">${esc(meta.join(' · '))}</div>` : ''}
+            </article>`;
+        })
+        .join('');
+    };
+
+    return {
+      update(p) {
+        payload = p;
+        shownAt = Date.now();
+        render(shownAt);
+      },
+      tick(now) {
+        if (!payload) return;
+        if (single && now - shownAt >= interval) {
+          index += 1;
+          shownAt = now;
+          render(now);
+        } else if (Math.floor(now / 60000) !== minute) {
+          // Das Alter der Meldungen („vor 5 Min.“) läuft mit.
+          render(now);
+        }
+      },
+    };
+  }
+
+  // --------------------------------------------------------------- YouTube
+
+  /** Erkennt Video oder Playlist in einer YouTube-Adresse; entspricht `youtube_target` im Server. */
+  function youtubeTarget(raw) {
+    const text = String(raw || '').trim();
+    const isVideo = (s) => /^[\w-]{11}$/.test(s || '') && s !== 'videoseries';
+    if (isVideo(text)) return { video: text };
+    let url;
+    try {
+      url = new URL(text);
+    } catch {
+      return null;
+    }
+    if (!/^https?:$/.test(url.protocol)) return null;
+    const host = url.hostname.toLowerCase().replace(/^(www|m|music)\./, '');
+    const parts = url.pathname.split('/').filter(Boolean);
+    let video = '';
+    if (host === 'youtu.be') video = parts[0];
+    else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+      if (parts[0] === 'watch') video = url.searchParams.get('v');
+      else if (['embed', 'live', 'shorts', 'v'].includes(parts[0])) video = parts[1];
+    } else return null;
+    if (isVideo(video)) return { video };
+    const list = url.searchParams.get('list') || '';
+    return /^[\w-]{12,64}$/.test(list) ? { list } : null;
+  }
+
+  function youtubeView(body, widget, ctx) {
+    const cfg = widget.config || {};
+    const root = document.createElement('div');
+    root.className = 'webpage youtube';
+    body.append(root);
+    const target = youtubeTarget(cfg.url);
+    if (!target) {
+      root.innerHTML = `<div class="w-note">${t('Noch kein Video')}</div>`;
+      return {};
+    }
+    const params = new URLSearchParams({
+      // In der Verwaltung soll beim Einrichten nichts losspielen.
+      autoplay: ctx.editor ? '0' : '1',
+      mute: cfg.muted === false ? '0' : '1',
+      controls: cfg.controls ? '1' : '0',
+      playsinline: '1',
+      rel: '0',
+      iv_load_policy: '3',
+    });
+    if (cfg.loop !== false) {
+      params.set('loop', '1');
+      // Ein einzelnes Video wiederholt YouTube nur als Playlist aus sich selbst.
+      if (target.video) params.set('playlist', target.video);
+    }
+    if (target.list) params.set('list', target.list);
+
+    const frame = document.createElement('iframe');
+    frame.title = widget.title || 'YouTube';
+    // Ohne „allow-top-navigation“ kann der Player das Display nicht wegnavigieren.
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
+    frame.allow = 'autoplay; encrypted-media; picture-in-picture';
+    // YouTube verlangt die Herkunft der einbettenden Seite, sonst meldet der Player einen Fehler.
+    frame.referrerPolicy = 'strict-origin-when-cross-origin';
+    frame.loading = 'eager';
+    frame.style.width = '100%';
+    frame.style.height = '100%';
+    frame.src = `https://www.youtube-nocookie.com/embed/${target.video || 'videoseries'}?${params}`;
+    root.append(frame);
+    return {};
+  }
+
   const VIEWS = {
+    feed: feedView,
+    youtube: youtubeView,
     webpage: webpageView,
     clock: clockView,
     weather: weatherView,
@@ -812,7 +948,7 @@
       this.shiftPixels(false);
       this.setBackground(state.background, theme);
 
-      const ctx ={ settings: state.settings || {} };
+      const ctx = { settings: state.settings || {}, editor: !!this.opts.editor };
       const widgets = state.widgets.filter((w) => this.opts.editor || w.enabled);
       const seen = new Set();
 
@@ -832,6 +968,8 @@
         if (signature !== item.signature) {
           item.signature = signature;
           item.el.className = `widget w-${widget.widget_type}`;
+          // Eigene Schrift des Widgets; leer übernimmt es die des Displays.
+          item.el.style.fontFamily = FONTS[widget.config?.font] || '';
           item.title.textContent = widget.title;
           item.title.hidden = !widget.title;
           item.body.innerHTML = '';

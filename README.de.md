@@ -81,6 +81,13 @@ chromium --kiosk --noerrdialogs "$(lumicore --kiosk-url default)"
 | `photos` | Diashow aus Fotos, die in der Verwaltung hochgeladen werden |
 | `text` | Freier Text in vier Größen |
 | `webpage` | Bettet eine Webseite ein, z. B. ein Grafana-Panel; mit Zoom und automatischem Neuladen |
+| `feed` | Meldungen aus einem RSS- oder Atom-Feed, als Liste oder einzeln im Wechsel |
+| `youtube` | Spielt ein Video, einen Livestream oder eine Playlist von YouTube, standardmäßig ohne Ton und in Endlosschleife |
+
+Die Schrift wird pro Display gewählt. Jedes Widget mit Text kann davon abweichen und eine
+eigene Schrift bekommen. Lumicore liefert keine Schriftdateien mit: Inter, Roboto und die
+anderen Schriften erscheinen nur, wenn sie auf dem Gerät des Displays installiert sind,
+sonst greift eine ähnliche Systemschrift.
 
 Fotos werden im Browser auf höchstens 2560 px Kantenlänge verkleinert und liegen danach
 in einem Ordner neben der Datenbank (`lumicore.db` → `lumicore.media/`). Erlaubt sind
@@ -109,14 +116,22 @@ eingetragen wird; beim Speichern des Displays prüft Lumicore, ob die Quelle ein
 | Flickr | API-Schlüssel aus dem „App Garden“; Flickr vergibt neue Schlüssel nach eigener Angabe nur noch an Pro-Konten | Nur frei lizenzierte Fotos im Querformat. Dieses Produkt nutzt die Flickr-API, ist aber nicht von SmugMug, Inc. unterstützt oder zertifiziert. |
 | Unsplash | „Access Key“ einer eigenen Anwendung unter unsplash.com/developers | Unsplash verlangt, dass Bilder direkt von seinen Servern geladen werden; das Display holt das Bild deshalb selbst. Die API-Richtlinien sehen keine automatischen Hintergrundbild-Anwendungen vor. Ob die eigene Nutzung dazu passt, muss jeder selbst prüfen. |
 
+Eine weitere Quelle ist der Bild-Feed: Man trägt die Adresse eines RSS- oder Atom-Feeds ein,
+und der Server lädt täglich ein anderes Bild daraus (`media:content`, Anhänge oder das erste
+Bild im Text einer Meldung). Der Urheber aus dem Feed erscheint im Bildnachweis. Ob die
+Bilder eines Feeds verwendet werden dürfen, muss jeder selbst prüfen; viele Feeds zeigen
+urheberrechtlich geschützte Fotos, die höchstens für den privaten Gebrauch taugen.
+
 Der Browser spricht nicht mit Drittanbietern. Der Server ruft alle Quellen ab, speichert den
 letzten gültigen Stand in SQLite und sendet Änderungen per WebSocket an die Displays.
 Fällt eine Quelle aus, bleibt der letzte Stand sichtbar.
 
-Es gibt zwei Ausnahmen. Beim Webseiten-Widget lädt das Display die eingetragene Adresse
+Es gibt drei Ausnahmen. Beim Webseiten-Widget lädt das Display die eingetragene Adresse
 selbst, in einem abgeschotteten Rahmen, der das Display nicht wegnavigieren kann. Seiten,
 die das Einbetten verbieten (`X-Frame-Options`, `frame-ancestors`), bleiben leer. Und ein
-Hintergrundbild von Unsplash lädt das Display direkt von `images.unsplash.com`.
+Hintergrundbild von Unsplash lädt das Display direkt von `images.unsplash.com`. Das
+YouTube-Widget lädt den Player von `www.youtube-nocookie.com`; damit erfährt Google die
+IP-Adresse des Displays und die Adresse, unter der Lumicore läuft.
 
 ## Konten: Kalender, Aufgaben und Home Assistant
 

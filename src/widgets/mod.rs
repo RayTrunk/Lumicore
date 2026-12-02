@@ -1,4 +1,5 @@
 pub mod calendar;
+pub mod feed;
 pub mod homeassistant;
 pub mod rest_json;
 pub mod tasks;
@@ -7,7 +8,7 @@ pub mod weather;
 use anyhow::{bail, Result};
 use serde_json::{json, Map, Value};
 
-use crate::models::is_hex_color;
+use crate::models::{is_hex_color, FONT_FAMILIES};
 
 /// Alles, was ein Widget für einen Datenabruf braucht.
 pub struct FetchCtx {
@@ -141,6 +142,30 @@ pub const KINDS: &[WidgetKind] = &[
         min_refresh: 60,
         polls: false,
     },
+    WidgetKind {
+        key: "feed",
+        name: "RSS / Atom",
+        description: "Meldungen aus einem RSS- oder Atom-Feed, z. B. Nachrichten",
+        default_w: 5,
+        default_h: 4,
+        min_w: 1,
+        min_h: 1,
+        default_refresh: 900,
+        min_refresh: 300,
+        polls: true,
+    },
+    WidgetKind {
+        key: "youtube",
+        name: "YouTube",
+        description: "Spielt ein Video, einen Livestream oder eine Playlist von YouTube",
+        default_w: 6,
+        default_h: 4,
+        min_w: 1,
+        min_h: 1,
+        default_refresh: 60,
+        min_refresh: 60,
+        polls: false,
+    },
 ];
 
 pub fn kind(key: &str) -> Option<&'static WidgetKind> {
@@ -151,6 +176,37 @@ pub fn kind(key: &str) -> Option<&'static WidgetKind> {
 /// das Formular. Erweiterungen: `x-order` (Reihenfolge), `x-enum-labels`,
 /// `x-widget` (Eingabeelement) und `x-secret` (wird nie an Displays gesendet).
 pub fn schema(key: &str) -> Value {
+    let mut schema = fields(key);
+    if kind(key).is_some() && !NO_FONT.contains(&key) {
+        let mut values = vec![""];
+        values.extend(FONT_FAMILIES);
+        let labels: Vec<&str> = values
+            .iter()
+            .map(|value| match *value {
+                "" => "Wie das Display",
+                "inter" => "Inter",
+                "roboto" => "Roboto",
+                "serif" => "Serif",
+                "mono" => "Monospace",
+                other => other,
+            })
+            .collect();
+        schema["properties"]["font"] = json!({
+            "type": "string", "title": "Schrift", "default": "",
+            "enum": values, "x-enum-labels": labels
+        });
+        if let Some(order) = schema["x-order"].as_array_mut() {
+            order.push(json!("font"));
+        }
+    }
+    schema
+}
+
+/// Widget-Typen ohne eigenen Text; eine Schriftwahl hätte dort keine Wirkung.
+const NO_FONT: &[&str] = &["photos", "webpage", "youtube"];
+
+/// Die eigenen Felder eines Widget-Typs. Die für alle Typen gleichen ergänzt `schema`.
+fn fields(key: &str) -> Value {
     match key {
         "clock" => json!({
             "type": "object",
@@ -352,6 +408,44 @@ pub fn schema(key: &str) -> Value {
                 }
             }
         }),
+        // Die Adresse kann ein Zugangstoken tragen und bleibt deshalb auf dem Server.
+        "feed" => json!({
+            "type": "object",
+            "x-order": ["url", "view", "max_items", "interval", "show_summary", "show_date", "show_source"],
+            "properties": {
+                "url": {
+                    "type": "string", "title": "Feed-Adresse", "default": "", "x-secret": true,
+                    "description": "RSS- oder Atom-Feed. Der Server ruft ihn ab, z. B. https://www.tagesschau.de/index~rss2.xml"
+                },
+                "view": {
+                    "type": "string", "title": "Darstellung", "default": "list",
+                    "enum": ["list", "single"],
+                    "x-enum-labels": ["Liste", "Eine Meldung im Wechsel"]
+                },
+                "max_items": { "type": "integer", "title": "Anzahl Meldungen", "default": 6, "minimum": 1, "maximum": 20 },
+                "interval": {
+                    "type": "integer", "title": "Wechsel (Sekunden)", "default": 15, "minimum": 5, "maximum": 600,
+                    "description": "Gilt nur für „Eine Meldung im Wechsel“."
+                },
+                "show_summary": { "type": "boolean", "title": "Anrisstext anzeigen", "default": false },
+                "show_date": { "type": "boolean", "title": "Alter der Meldung anzeigen", "default": true },
+                "show_source": { "type": "boolean", "title": "Namen des Feeds anzeigen", "default": false }
+            }
+        }),
+        // Die Adresse ist nicht geheim: Das Display lädt das Video selbst.
+        "youtube" => json!({
+            "type": "object",
+            "x-order": ["url", "muted", "loop", "controls"],
+            "properties": {
+                "url": {
+                    "type": "string", "title": "Video oder Playlist", "default": "",
+                    "description": "Adresse eines Videos, Livestreams oder einer Playlist bei YouTube. Das Display lädt das Video direkt von YouTube."
+                },
+                "muted": { "type": "boolean", "title": "Ohne Ton (nötig für den automatischen Start)", "default": true },
+                "loop": { "type": "boolean", "title": "Endlos wiederholen", "default": true },
+                "controls": { "type": "boolean", "title": "Bedienelemente anzeigen", "default": false }
+            }
+        }),
         _ => json!({ "type": "object", "x-order": [], "properties": {} }),
     }
 }
@@ -525,9 +619,64 @@ fn validate(key: &str, cfg: &Value) -> Result<(), String> {
                 return Err("Die Adresse muss mit http:// oder https:// beginnen".into());
             }
         }
+        "feed" => {
+            let url = text("url");
+            if !url.is_empty() && !url.starts_with("http://") && !url.starts_with("https://") {
+                return Err("Die Adresse muss mit http:// oder https:// beginnen".into());
+            }
+        }
+        "youtube" => {
+            let url = text("url");
+            if !url.is_empty() && youtube_target(url).is_none() {
+                return Err("Das ist keine Adresse eines YouTube-Videos oder einer Playlist".into());
+            }
+        }
         _ => {}
     }
     Ok(())
+}
+
+/// Erkennt in einer YouTube-Adresse (oder einer bloßen Kennung) das Video oder die Playlist.
+/// Liefert `("video", Kennung)` oder `("list", Kennung)`. Das Display wertet die Adresse genauso aus.
+pub fn youtube_target(raw: &str) -> Option<(&'static str, String)> {
+    let is_id = |s: &str, min: usize, max: usize| {
+        (min..=max).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    let is_video = |s: &str| is_id(s, 11, 11) && s != "videoseries";
+    let raw = raw.trim();
+    if is_video(raw) {
+        return Some(("video", raw.to_string()));
+    }
+    let rest = raw.strip_prefix("https://").or_else(|| raw.strip_prefix("http://"))?;
+    let rest = rest.split('#').next().unwrap_or("");
+    let (location, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let (host, path) = location.split_once('/').unwrap_or((location, ""));
+    let host = host.to_ascii_lowercase();
+    let host = ["www.", "m.", "music."].iter().find_map(|p| host.strip_prefix(p)).unwrap_or(&host);
+    let param = |name: &str| {
+        query
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value)
+            .unwrap_or("")
+    };
+    let mut segments = path.split('/').filter(|s| !s.is_empty());
+    let first = segments.next().unwrap_or("");
+    let video = match host {
+        "youtu.be" => first,
+        "youtube.com" | "youtube-nocookie.com" => match first {
+            "watch" => param("v"),
+            "embed" | "live" | "shorts" | "v" => segments.next().unwrap_or(""),
+            _ => "",
+        },
+        _ => return None,
+    };
+    if is_video(video) {
+        return Some(("video", video.to_string()));
+    }
+    let list = param("list");
+    is_id(list, 12, 64).then(|| ("list", list.to_string()))
 }
 
 /// Konfiguration ohne geheime Felder, so wie sie an Displays gesendet werden darf.
@@ -552,6 +701,7 @@ pub async fn fetch(ctx: &FetchCtx, widget_type: &str, cfg: &Value) -> Result<Val
         "tasks" => tasks::fetch(ctx, cfg).await,
         "homeassistant" => homeassistant::fetch(ctx, cfg).await,
         "rest_json" => rest_json::fetch(ctx, cfg).await,
+        "feed" => feed::fetch(ctx, cfg).await,
         other => bail!("Der Widget-Typ „{other}“ hat keine Datenquelle"),
     }
 }
@@ -622,6 +772,33 @@ mod tests {
         assert!(public.get("url").is_none());
         assert!(public.get("headers").is_none());
         assert_eq!(public["label"], "Strom");
+    }
+
+    #[test]
+    fn youtube_addresses_are_recognised() {
+        let video = Some(("video", "dQw4w9WgXcQ".to_string()));
+        assert_eq!(youtube_target("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s"), video);
+        assert_eq!(youtube_target("https://youtu.be/dQw4w9WgXcQ?si=abc"), video);
+        assert_eq!(youtube_target("https://m.youtube.com/live/dQw4w9WgXcQ"), video);
+        assert_eq!(youtube_target("dQw4w9WgXcQ"), video);
+        assert_eq!(
+            youtube_target("https://www.youtube.com/playlist?list=PL0123456789abcdefgh"),
+            Some(("list", "PL0123456789abcdefgh".to_string()))
+        );
+        assert_eq!(youtube_target("https://www.youtube.com/embed/videoseries?list=PL0123456789abcdefgh").unwrap().0, "list");
+        assert_eq!(youtube_target("https://example.org/watch?v=dQw4w9WgXcQ"), None);
+        assert_eq!(youtube_target("https://www.youtube.com/@kanal"), None);
+        assert!(normalize_config("youtube", &json!({ "url": "https://vimeo.com/1" })).is_err());
+        assert_eq!(normalize_config("youtube", &json!({})).unwrap()["muted"], true);
+    }
+
+    #[test]
+    fn widgets_with_text_offer_a_font() {
+        assert_eq!(normalize_config("clock", &json!({})).unwrap()["font"], "");
+        assert_eq!(normalize_config("feed", &json!({ "font": "serif" })).unwrap()["font"], "serif");
+        assert!(normalize_config("text", &json!({ "font": "comic" })).is_err());
+        assert!(normalize_config("photos", &json!({ "font": "serif" })).unwrap().get("font").is_none());
+        assert!(public_config("feed", &json!({ "url": "https://example.org/feed", "font": "mono" })).get("url").is_none());
     }
 
     #[test]
