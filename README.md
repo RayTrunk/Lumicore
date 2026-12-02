@@ -74,6 +74,7 @@ chromium --kiosk --noerrdialogs "$(lumicore --kiosk-url default)"
 | `tasks` | Offene Aufgaben oder Einkaufsliste aus verbundenen Konten (CalDAV, Microsoft To Do) |
 | `photos` | Diashow aus Fotos, die in der Verwaltung hochgeladen werden |
 | `text` | Freier Text in vier Größen |
+| `webpage` | Bettet eine Webseite ein, z. B. ein Grafana-Panel; mit Zoom und automatischem Neuladen |
 
 Fotos werden im Browser auf höchstens 2560 px Kantenlänge verkleinert und liegen danach
 in einem Ordner neben der Datenbank (`lumicore.db` → `lumicore.media/`). Erlaubt sind
