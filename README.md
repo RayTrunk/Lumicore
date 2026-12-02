@@ -1,62 +1,66 @@
 # Lumicore
 
-Leichtgewichtiges, selbstgehostetes Dashboard für Smart Mirrors und Wand-Displays.
-Eine einzelne Binary, eine SQLite-Datei, kein Node.js, kein Python, kein Docker.
+A lightweight, self-hosted dashboard for smart mirrors and wall displays.
+One binary, one SQLite file, no Node.js, no Python, no Docker.
 
-## Starten
+[Deutsche Fassung](README.de.md)
+
+## Quick start
 
 ```bash
 cargo run --release
 ```
 
-Danach:
+Then open:
 
-- Display: `http://<ip>:8080/` (leitet auf `/display/default` weiter)
-- Verwaltung: `http://<ip>:8080/admin`
+- Display: `http://<ip>:8080/` (redirects to `/display/default`)
+- Admin: `http://<ip>:8080/admin`
 
-Ein leeres Display zeigt einen QR-Code, der direkt zur Verwaltung führt.
-Beim ersten Öffnen fragt die Verwaltung nach Ort, Zeitzone und einer optionalen
-Kalender-Adresse und legt daraus ein Start-Layout mit Uhr, Wetter und Kalender an.
+An empty display shows a QR code that leads straight to the admin interface. On first
+use the admin interface asks for a place, a time zone and an optional calendar address
+and creates a starter layout with clock, weather and calendar.
 
-## Installation auf dem Raspberry Pi
+The interface is available in English and German. It follows the browser language;
+under “Settings” you can fix one language for the admin interface and all displays.
 
-Das Skript `deploy/install.sh` richtet Lumicore als Systemdienst ein. Es legt den
-Benutzer `lumicore` an, speichert die Daten unter `/var/lib/lumicore` und startet den
-Dienst bei jedem Hochfahren.
+## Installing on a Raspberry Pi
+
+The script `deploy/install.sh` sets Lumicore up as a system service. It creates the user
+`lumicore`, keeps the data in `/var/lib/lumicore` and starts the service on every boot.
 
 ```bash
-# fertige Binary aus dem neuesten Release laden und installieren
+# download the binary from the latest release and install it
 curl -fsSLO https://github.com/RayTrunk/Lumicore/releases/latest/download/install.sh
 sudo sh install.sh
 
-# oder eine selbst gebaute Binary installieren
+# or install a binary you built yourself
 sudo sh deploy/install.sh --binary ./lumicore
 
-# zusätzlich Chromium beim Anmelden im Vollbild starten
+# also start Chromium in full screen at login
 sudo sh deploy/install.sh --binary ./lumicore --kiosk
 ```
 
-Weitere Optionen: `--port N`, `--version vX.Y.Z`, `--kiosk BENUTZER` und `--uninstall`
-(entfernt Dienst und Binary, die Daten bleiben). Fertige Binaries gibt es für 64-Bit-
-und 32-Bit-Systeme ab dem Raspberry Pi 2 sowie für x86-64; der Pi Zero und der Pi 1
-werden nicht unterstützt.
+More options: `--port N`, `--version vX.Y.Z`, `--kiosk USER` and `--uninstall` (removes
+the service and the binary, the data stays). Prebuilt binaries exist for 64-bit and
+32-bit systems from the Raspberry Pi 2 onwards and for x86-64; the Pi Zero and the Pi 1
+are not supported. The messages of the script are in German.
 
-Für den Kiosk muss der Desktop automatisch anmelden (`sudo raspi-config`, „System
-Options“, „Boot / Auto Login“), und der Bildschirmschoner sollte dort abgeschaltet
-sein. Das Protokoll zeigt `journalctl -u lumicore -f`.
+For the kiosk the desktop has to log in automatically (`sudo raspi-config`, “System
+Options”, “Boot / Auto Login”), and the screen saver should be switched off there.
+`journalctl -u lumicore -f` shows the log.
 
-## Optionen
+## Options
 
-| Flag | Umgebungsvariable | Standard | Bedeutung |
+| Flag | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
-| `--port` | `LUMICORE_PORT` | `8080` | Port des Webservers |
-| `--bind` | `LUMICORE_BIND` | `0.0.0.0` | Bind-Adresse |
-| `--db` | `LUMICORE_DB` | `./lumicore.db` | Pfad der SQLite-Datenbank |
-| `--kiosk-url [SLUG]` | – | – | Gibt die Display-URL aus und beendet sich |
+| `--port` | `LUMICORE_PORT` | `8080` | Port of the web server |
+| `--bind` | `LUMICORE_BIND` | `0.0.0.0` | Bind address |
+| `--db` | `LUMICORE_DB` | `./lumicore.db` | Path of the SQLite database |
+| `--kiosk-url [SLUG]` | – | – | Prints the display URL and exits |
 
-`LUMICORE_LOG` setzt den Log-Filter, z. B. `LUMICORE_LOG=debug`.
+`LUMICORE_LOG` sets the log filter, e.g. `LUMICORE_LOG=debug`. Log messages are in German.
 
-Kiosk-Browser starten, zum Beispiel auf einem Raspberry Pi:
+Starting a kiosk browser, for example on a Raspberry Pi:
 
 ```bash
 chromium --kiosk --noerrdialogs "$(lumicore --kiosk-url default)"
@@ -64,138 +68,147 @@ chromium --kiosk --noerrdialogs "$(lumicore --kiosk-url default)"
 
 ## Widgets
 
-| Typ | Datenquelle |
+| Type | Data source |
 | --- | --- |
-| `clock` | Läuft im Browser; Zeitzone, 12/24 h, drei Designs |
-| `weather` | Open-Meteo, ohne API-Key; Ortssuche in der Verwaltung |
-| `calendar` | iCal-Adressen und Kalender aus verbundenen Konten, als Terminliste oder Monatsübersicht |
-| `rest_json` | Beliebige JSON-API per GET, mit Headern, JSON-Pfad und Schwellenwert |
-| `homeassistant` | Zustände und Messwerte ausgewählter Entitäten, als Liste oder Kacheln |
-| `tasks` | Offene Aufgaben oder Einkaufsliste aus verbundenen Konten (CalDAV, Microsoft To Do) |
-| `photos` | Diashow aus Fotos, die in der Verwaltung hochgeladen werden |
-| `text` | Freier Text in vier Größen |
-| `webpage` | Bettet eine Webseite ein, z. B. ein Grafana-Panel; mit Zoom und automatischem Neuladen |
+| `clock` | Runs in the browser; time zone, 12/24 h, three designs |
+| `weather` | Open-Meteo, no API key; place search in the admin interface |
+| `calendar` | iCal addresses and calendars from connected accounts, as an agenda or a month view |
+| `rest_json` | Any JSON API via GET, with headers, JSON path and threshold |
+| `homeassistant` | States and readings of selected entities, as a list or as tiles |
+| `tasks` | Open tasks or a shopping list from connected accounts (CalDAV, Microsoft To Do) |
+| `photos` | Slideshow of photos uploaded in the admin interface |
+| `text` | Free text in four sizes |
+| `webpage` | Embeds a web page, e.g. a Grafana panel; with zoom and automatic reload |
 
-Fotos werden im Browser auf höchstens 2560 px Kantenlänge verkleinert und liegen danach
-in einem Ordner neben der Datenbank (`lumicore.db` → `lumicore.media/`). Erlaubt sind
-JPEG, PNG, WebP, GIF und AVIF bis 15 MB, höchstens 200 Fotos pro Widget. Displays laden
-die Bilder ohne Anmeldung unter `/media/<zufälliger Name>`.
+Photos are scaled down in the browser to at most 2560 px on the long edge and then live
+in a folder next to the database (`lumicore.db` → `lumicore.media/`). JPEG, PNG, WebP,
+GIF and AVIF up to 15 MB are accepted, at most 200 photos per widget. Displays load the
+images without signing in from `/media/<random name>`.
 
-Ein Display kann bis zu acht Seiten haben. Über dem Raster legt man Seiten an, jedes
-Widget liegt auf genau einer davon, und das Display blendet im eingestellten Takt
-(„Seitenwechsel“, 5 Sekunden bis 1 Stunde) zur nächsten Seite über. Leere Seiten werden
-übersprungen.
+A display can have up to eight pages. Pages are added above the grid, every widget sits
+on exactly one of them, and the display fades to the next page at the configured
+interval (“Page change”, 5 seconds to 1 hour). Empty pages are skipped.
 
-Jedes Display kann ein Hintergrundbild bekommen: ein eigenes Foto, das Bild des Tages von
-Bing oder das Bild des Tages von Wikimedia Commons. Der Server lädt die Tagesbilder
-stündlich nach und liefert sie selbst aus; ein Regler dunkelt das Bild ab, damit die
-Schrift lesbar bleibt. Die Bilder von Wikimedia Commons sind frei lizenziert und brauchen
-den eingeblendeten Bildnachweis. Die Bilder von Bing sind urheberrechtlich geschützt und
-nur als Hintergrund zum privaten Gebrauch gedacht.
+Every display can have a background image: your own photo, the Bing image of the day or
+the Wikimedia Commons picture of the day. The server fetches the daily images every hour
+and serves them itself; a slider dims the image so the text stays readable. The images
+from Wikimedia Commons are freely licensed and need the credit that is shown. The images
+from Bing are copyrighted and only meant as wallpaper for private use.
 
-Der Browser spricht nicht mit Drittanbietern. Der Server ruft alle Quellen ab, speichert den
-letzten gültigen Stand in SQLite und sendet Änderungen per WebSocket an die Displays.
-Fällt eine Quelle aus, bleibt der letzte Stand sichtbar.
+The browser does not talk to third parties. The server fetches all sources, stores the
+last valid state in SQLite and pushes changes to the displays over a WebSocket. If a
+source fails, the last state stays visible.
 
-Die einzige Ausnahme ist das Webseiten-Widget: Dort lädt das Display die eingetragene
-Adresse selbst, in einem abgeschotteten Rahmen, der das Display nicht wegnavigieren kann.
-Seiten, die das Einbetten verbieten (`X-Frame-Options`, `frame-ancestors`), bleiben leer.
+The one exception is the web page widget: there the display loads the configured address
+itself, in a sandboxed frame that cannot navigate the display away. Pages that forbid
+embedding (`X-Frame-Options`, `frame-ancestors`) stay blank.
 
-## Konten: Kalender, Aufgaben und Home Assistant
+## Accounts: calendars, tasks and Home Assistant
 
-Unter „Konten“ lassen sich Kalender-Konten verbinden. Danach wählt jedes Kalender-Widget
-aus, welche Kalender es zeigt. iCal-Adressen funktionieren weiterhin und lassen sich mit
-Konten mischen; für Google ist die geheime iCal-Adresse der vorgesehene Weg.
+Calendar accounts are connected under “Accounts”. Each calendar widget then picks the
+calendars it shows. iCal addresses still work and can be mixed with accounts; for Google
+the secret iCal address is the intended way.
 
-**iCloud und andere CalDAV-Server** (Nextcloud, Fastmail, Radicale …): Benutzername und
-Passwort genügen. Für iCloud braucht es ein app-spezifisches Passwort, das sich unter
-account.apple.com bei „Anmeldung und Sicherheit“ erzeugen lässt. Bei anderen Servern
-wird die Server-Adresse angegeben, z. B. `https://cloud.example.org/remote.php/dav`.
+**iCloud and other CalDAV servers** (Nextcloud, Fastmail, Radicale …): a user name and a
+password are enough. iCloud needs an app-specific password, which you create at
+account.apple.com under “Sign-In and Security”. For other servers you enter the server
+address, e.g. `https://cloud.example.org/remote.php/dav`.
 
-**Microsoft 365 und Outlook.com** laufen über Microsoft Graph. Microsoft verlangt dafür
-eine eigene App-Registrierung, die einmalig angelegt wird:
+**Microsoft 365 and Outlook.com** go through Microsoft Graph. Microsoft requires an app
+registration of your own, which you create once:
 
-1. Im Microsoft Entra Admin Center unter „App-Registrierungen“ eine neue Registrierung
-   anlegen und die unterstützten Kontotypen wählen.
-2. Unter „Authentifizierung“ die Option „Öffentliche Clientflows zulassen“ aktivieren.
-3. Unter „API-Berechtigungen“ die delegierten Microsoft-Graph-Berechtigungen
-   `Calendars.Read`, `Tasks.Read` und `User.Read` hinzufügen (`offline_access` fragt
-   Lumicore selbst an).
-4. Die „Anwendungs-ID (Client)“ in Lumicore eintragen und „Code anfordern“ wählen.
-   Lumicore zeigt einen Code, der am Telefon oder Rechner bestätigt wird.
+1. In the Microsoft Entra admin center, create a new registration under “App
+   registrations” and choose the supported account types.
+2. Under “Authentication”, enable “Allow public client flows”.
+3. Under “API permissions”, add the delegated Microsoft Graph permissions
+   `Calendars.Read`, `Tasks.Read` and `User.Read` (Lumicore requests `offline_access`
+   itself).
+4. Enter the “Application (client) ID” in Lumicore and choose “Request code”. Lumicore
+   shows a code that you confirm on your phone or computer.
 
-Bei Firmenkonten muss je nach Richtlinie ein Administrator der App zustimmen. Für
-nationale Clouds lassen sich die Dienstadressen mit `LUMICORE_MS_LOGIN_URL` und
-`LUMICORE_MS_GRAPH_URL` überschreiben.
+For work accounts an administrator may have to consent to the app, depending on policy.
+For national clouds the service addresses can be overridden with `LUMICORE_MS_LOGIN_URL`
+and `LUMICORE_MS_GRAPH_URL`.
 
-Dieselben Konten liefern auch Aufgabenlisten für das Aufgaben-Widget: bei CalDAV jede
-Liste, die Aufgaben (`VTODO`) fasst, bei Microsoft die Listen aus Microsoft To Do. Die
-Erinnerungen von iCloud gehören nicht dazu; Apple bietet sie nicht mehr über CalDAV an.
+The same accounts also provide task lists for the tasks widget: with CalDAV every list
+that holds tasks (`VTODO`), with Microsoft the lists from Microsoft To Do. iCloud
+Reminders are not among them; Apple no longer offers them over CalDAV.
 
-**Home Assistant** wird mit seiner Adresse (z. B. `http://homeassistant.local:8123`) und
-einem langlebigen Zugriffstoken verbunden, das sich im eigenen Profil unter „Sicherheit“
-erstellen lässt. Das Home-Assistant-Widget wählt daraus bis zu 40 Entitäten; Lumicore
-liest nur und schaltet nichts.
+**Home Assistant** is connected with its address (e.g. `http://homeassistant.local:8123`)
+and a long-lived access token, which you create in your profile under “Security”. The
+Home Assistant widget picks up to 40 entities from it; Lumicore only reads and switches
+nothing.
 
-Passwörter und Token liegen unverschlüsselt in der SQLite-Datei und in der Sicherung.
-Displays bekommen sie nie zu sehen. Lumicore liest Kalender nur und ändert nichts.
+Passwords and tokens are stored unencrypted in the SQLite file and in the backup.
+Displays never get to see them. Lumicore only reads calendars and changes nothing.
 
-## Sicherung
+## Backup
 
-Unter „Einstellungen“ lässt sich alles als ZIP-Archiv exportieren und wieder importieren
-(`GET /api/export`, `POST /api/import`). Das Archiv enthält die Konfiguration als
-`lumicore.json` und die hochgeladenen Fotos unter `media/`. Ein Import ersetzt alle
-Displays, Widgets und Einstellungen und legt die Fotos wieder ab; verbundene Displays
-laden sich danach neu. Die reine `lumicore.json` wird ebenfalls angenommen, dann ohne Fotos.
+Under “Settings” everything can be exported as a ZIP archive and imported again
+(`GET /api/export`, `POST /api/import`). The archive contains the configuration as
+`lumicore.json` and the uploaded photos under `media/`. An import replaces all displays,
+widgets and settings and puts the photos back; connected displays then reload. The bare
+`lumicore.json` is accepted as well, without photos.
 
-Das Archiv enthält Kalender-Adressen, Zugangsdaten der Widgets sowie die verbundenen
-Konten samt Passwörtern und Token, aber nicht das Admin-Passwort. Der Server baut und liest es im Arbeitsspeicher; eine Sicherung darf
-höchstens 1 GB groß sein.
+The archive contains calendar addresses, the credentials of the widgets and the connected
+accounts with their passwords and tokens, but not the admin password. The server builds
+and reads it in memory; a backup may be at most 1 GB.
 
-## Sicherheit
+## Security
 
-Die Verwaltung ist ohne Passwort für jeden im Netzwerk offen. Ein Passwort lässt sich unter
-„Einstellungen“ setzen; danach verlangen `/admin` und `/api` HTTP Basic Auth (Benutzername
-beliebig). Displays bleiben ohne Anmeldung erreichbar, erhalten aber keine geheimen
-Konfigurationsfelder wie URLs und Header.
+Without a password the admin interface is open to everyone on the network. A password
+can be set under “Settings”; after that `/admin` and `/api` require HTTP Basic Auth (any
+user name). Displays stay reachable without signing in but never receive secret
+configuration fields such as URLs and headers.
 
-Lumicore spricht nur HTTP. Für Zugriff von außerhalb des Heimnetzes gehört ein
-Reverse-Proxy mit TLS davor.
+Lumicore only speaks HTTP. For access from outside the home network, put a reverse proxy
+with TLS in front of it.
 
-## Cross-Compilation
+## Cross-compilation
 
-Es gibt keine C-Systemabhängigkeiten: SQLite wird mitkompiliert, TLS läuft über rustls.
+There are no C system dependencies: SQLite is compiled in, TLS runs on rustls.
 
 ```bash
 cargo build --release --target x86_64-unknown-linux-gnu
-cargo build --release --target aarch64-unknown-linux-gnu   # Raspberry Pi 64-Bit
+cargo build --release --target aarch64-unknown-linux-gnu   # Raspberry Pi 64-bit
 cargo build --release --target x86_64-pc-windows-msvc
 ```
 
-Für `aarch64` wird ein passender C-Cross-Compiler benötigt (z. B. `gcc-aarch64-linux-gnu`),
-oder man baut mit [`cross`](https://github.com/cross-rs/cross). Unter Windows wird die
-C-Runtime statisch gelinkt (`.cargo/config.toml`); für vollständig statische Linux-Binaries
-eignen sich die `*-unknown-linux-musl`-Targets.
+`aarch64` needs a matching C cross compiler (e.g. `gcc-aarch64-linux-gnu`), or you build
+with [`cross`](https://github.com/cross-rs/cross). On Windows the C runtime is linked
+statically (`.cargo/config.toml`); for fully static Linux binaries use the
+`*-unknown-linux-musl` targets.
 
-Die Release-Binaries entstehen in GitHub Actions (`.github/workflows/release.yml`): Ein
-Tag wie `v0.1.0` baut mit `cross` die drei Linux-Targets und die Windows-Binary und
-hängt sie samt `install.sh` an das Release.
+The release binaries are built by GitHub Actions (`.github/workflows/release.yml`): a tag
+such as `v0.1.0` builds the three Linux targets with `cross` plus the Windows binary and
+attaches them to the release together with `install.sh`.
 
-## Aufbau
+## Layout of the code
 
 ```
-migrations/0001_init.sql   Datenbankschema
-src/main.rs                CLI, Router, eingebettete Assets
-src/api.rs                 REST-API der Verwaltung, Anmeldung
-src/ws.rs                  WebSocket-Kanal der Displays
-src/broker.rs              DataBroker: Abruf-Tasks, Cache, Ereignisse
-src/db.rs, models.rs       SQLite-Zugriff und Datentypen
-src/widgets/               Widget-Schemata und Datenquellen
-assets/                    Display- und Admin-Oberfläche (in die Binary eingebettet)
+migrations/                Database schema
+src/main.rs                CLI, router, embedded assets
+src/api.rs                 REST API of the admin interface, sign-in
+src/ws.rs                  WebSocket channel of the displays
+src/broker.rs              Data broker: fetch tasks, cache, events
+src/db.rs, models.rs       SQLite access and data types
+src/accounts.rs            Connected accounts (CalDAV, Microsoft, Home Assistant)
+src/widgets/               Widget schemas and data sources
+assets/                    Display and admin interface (embedded in the binary)
+assets/i18n.js             Translations of the interface
 ```
+
+Code comments and the texts in the source are German; `assets/i18n.js` maps each German
+text to its translation. To add a language, add a table to `DICTS` there, list it in
+`SUPPORTED` and in `LANGUAGES` in `src/api.rs`, and add an option to the language field
+in `assets/admin.html`.
 
 ## Tests
 
 ```bash
 cargo test
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE).

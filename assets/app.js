@@ -2,6 +2,8 @@
 (() => {
   'use strict';
 
+  const { t, translate, locale: LOCALE } = window.I18N;
+
   const esc = (s) =>
     String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -54,7 +56,7 @@
   function safeTimeZone(tz) {
     if (!tz) return undefined;
     try {
-      new Intl.DateTimeFormat('de-DE', { timeZone: tz });
+      new Intl.DateTimeFormat(LOCALE, { timeZone: tz });
       return tz;
     } catch {
       return undefined;
@@ -115,9 +117,9 @@
       hourCycle: 'h23',
     });
     const dateOptions = {
-      long: ['de-DE', { weekday: 'long', day: 'numeric', month: 'long' }],
-      medium: ['de-DE', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }],
-      short: ['de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }],
+      long: [LOCALE, { weekday: 'long', day: 'numeric', month: 'long' }],
+      medium: [LOCALE, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }],
+      short: [LOCALE, { day: '2-digit', month: '2-digit', year: 'numeric' }],
       iso: ['sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit' }],
     }[cfg.date_format];
     const dateFmt = dateOptions ? new Intl.DateTimeFormat(dateOptions[0], { timeZone, ...dateOptions[1] }) : null;
@@ -187,19 +189,19 @@
     const root = document.createElement('div');
     root.className = 'wx';
     body.append(root);
-    const weekday = new Intl.DateTimeFormat('de-DE', { weekday: 'short', timeZone: 'UTC' });
+    const weekday = new Intl.DateTimeFormat(LOCALE, { weekday: 'short', timeZone: 'UTC' });
 
     const update = (p) => {
       const c = p.current || {};
       const meta = [];
-      if (cfg.show_feels_like !== false && round(c.apparent) !== null) meta.push(`Gefühlt ${round(c.apparent)}°`);
+      if (cfg.show_feels_like !== false && round(c.apparent) !== null) meta.push(t('Gefühlt {0}°', round(c.apparent)));
       if (cfg.show_details !== false) {
         if (round(c.humidity) !== null) meta.push(`${round(c.humidity)} %`);
         if (round(c.wind) !== null) meta.push(`${round(c.wind)} ${esc(p.wind_unit)}`);
       }
       const days = (p.daily || [])
         .map((d, i) => {
-          const label = i === 0 ? 'Heute' : weekday.format(new Date(`${d.date}T12:00:00Z`)).replace('.', '');
+          const label = i === 0 ? t('Heute') : weekday.format(new Date(`${d.date}T12:00:00Z`)).replace('.', '');
           return `<div class="wx-day">
               <span class="d">${esc(label)}</span>
               ${ICONS[d.icon] || ICONS.cloudy}
@@ -214,7 +216,7 @@
           <div class="wx-temp">${round(c.temperature) ?? '–'}<span class="deg">${esc(p.unit || '°')}</span></div>
           <div class="wx-meta">
             <div class="wx-loc">${esc(p.location)}</div>
-            <div class="wx-desc">${esc(c.description)}</div>
+            <div class="wx-desc">${esc(translate(c.description))}</div>
             ${meta.length ? `<div class="wx-feels">${meta.join(' · ')}</div>` : ''}
           </div>
         </div>
@@ -229,10 +231,10 @@
     const cfg = widget.config || {};
     const timeZone = safeTimeZone(ctx.settings?.timezone);
     const dayKeyFmt = new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
-    const timeFmt = new Intl.DateTimeFormat('de-DE', { timeZone, hour: '2-digit', minute: '2-digit' });
-    const weekdayFmt = new Intl.DateTimeFormat('de-DE', { timeZone, weekday: 'long' });
-    const dateFmt = new Intl.DateTimeFormat('de-DE', { timeZone, weekday: 'short', day: 'numeric', month: 'short' });
-    const plainDateFmt = new Intl.DateTimeFormat('de-DE', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+    const timeFmt = new Intl.DateTimeFormat(LOCALE, { timeZone, hour: '2-digit', minute: '2-digit' });
+    const weekdayFmt = new Intl.DateTimeFormat(LOCALE, { timeZone, weekday: 'long' });
+    const dateFmt = new Intl.DateTimeFormat(LOCALE, { timeZone, weekday: 'short', day: 'numeric', month: 'short' });
+    const plainDateFmt = new Intl.DateTimeFormat(LOCALE, { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
     const plainDate = (s) => plainDateFmt.format(new Date(`${s}T12:00:00Z`));
 
     const month = cfg.view === 'month';
@@ -242,7 +244,7 @@
     let events = [];
     let lastMinute = -1;
 
-    const monthFmt = new Intl.DateTimeFormat('de-DE', { timeZone: 'UTC', month: 'long', year: 'numeric' });
+    const monthFmt = new Intl.DateTimeFormat(LOCALE, { timeZone: 'UTC', month: 'long', year: 'numeric' });
     const noon = (key) => new Date(`${key}T12:00:00Z`);
     const addDays = (key, n) => {
       const date = noon(key);
@@ -294,28 +296,32 @@
       root.innerHTML = `
         <div class="cm-head">${esc(monthFmt.format(noon(first)))}</div>
         <div class="cm-grid">
-          ${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((day) => `<div class="cm-wd">${day}</div>`).join('')}
+          ${weekdays.map((day) => `<div class="cm-wd">${day}</div>`).join('')}
           ${cells}
         </div>`;
     };
+
+    // Montag bis Sonntag in der Sprache der Oberfläche; der 1. Januar 2024 war ein Montag.
+    const weekdayShort = new Intl.DateTimeFormat(LOCALE, { weekday: 'short', timeZone: 'UTC' });
+    const weekdays = Array.from({ length: 7 }, (_, i) => weekdayShort.format(new Date(Date.UTC(2024, 0, 1 + i))).slice(0, 2));
 
     const when = (ev, now, today) => {
       if (ev.all_day) {
         const untilStart = dayDiff(today, ev.start_date);
         const untilEnd = dayDiff(today, ev.end_date);
-        if (untilStart <= 0) return untilEnd > 0 ? `Heute · bis ${plainDate(ev.end_date)}` : 'Heute · ganztägig';
-        if (untilStart === 1) return 'Morgen · ganztägig';
-        return `${plainDate(ev.start_date)} · ganztägig`;
+        if (untilStart <= 0) return untilEnd > 0 ? t('Heute · bis {0}', plainDate(ev.end_date)) : t('Heute · ganztägig');
+        if (untilStart === 1) return t('Morgen · ganztägig');
+        return t('{0} · ganztägig', plainDate(ev.start_date));
       }
       const start = new Date(ev.start);
       const end = new Date(ev.end);
       const time = timeFmt.format(start);
-      if (start <= now) return end > now ? `Jetzt · bis ${timeFmt.format(end)}` : 'Jetzt';
+      if (start <= now) return end > now ? t('Jetzt · bis {0}', timeFmt.format(end)) : t('Jetzt');
       const minutes = Math.round((start - now) / 60000);
-      if (minutes < 60) return `In ${Math.max(minutes, 1)} Min. · ${time}`;
+      if (minutes < 60) return t('In {0} Min. · {1}', Math.max(minutes, 1), time);
       const days = dayDiff(today, dayKeyFmt.format(start));
-      if (days === 0) return minutes < 360 ? `In ${Math.round(minutes / 60)} Std. · ${time}` : `Heute · ${time}`;
-      if (days === 1) return `Morgen · ${time}`;
+      if (days === 0) return minutes < 360 ? t('In {0} Std. · {1}', Math.round(minutes / 60), time) : t('Heute · {0}', time);
+      if (days === 1) return t('Morgen · {0}', time);
       if (days < 7) return `${weekdayFmt.format(start)} · ${time}`;
       return `${dateFmt.format(start)} · ${time}`;
     };
@@ -331,7 +337,7 @@
         return end > start ? end > now : now - start < 60000;
       });
       if (!visible.length) {
-        root.innerHTML = '<div class="cal-empty">Keine anstehenden Termine</div>';
+        root.innerHTML = `<div class="cal-empty">${t('Keine anstehenden Termine')}</div>`;
         return;
       }
       root.innerHTML = visible
@@ -370,7 +376,7 @@
     const cfg = widget.config || {};
     const timeZone = safeTimeZone(ctx.settings?.timezone);
     const dayKeyFmt = new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
-    const plainDateFmt = new Intl.DateTimeFormat('de-DE', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+    const plainDateFmt = new Intl.DateTimeFormat(LOCALE, { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
     const plainDate = (s) => plainDateFmt.format(new Date(`${s}T12:00:00Z`));
 
     const root = document.createElement('div');
@@ -381,10 +387,10 @@
     let lastDay = '';
 
     const dueLabel = (days, due) => {
-      if (days < -1) return `Seit ${plainDate(due)} fällig`;
-      if (days === -1) return 'Seit gestern fällig';
-      if (days === 0) return 'Heute';
-      if (days === 1) return 'Morgen';
+      if (days < -1) return t('Seit {0} fällig', plainDate(due));
+      if (days === -1) return t('Seit gestern fällig');
+      if (days === 0) return t('Heute');
+      if (days === 1) return t('Morgen');
       return plainDate(due);
     };
 
@@ -392,7 +398,7 @@
       const today = dayKeyFmt.format(new Date());
       lastDay = today;
       if (!tasks.length) {
-        root.innerHTML = '<div class="cal-empty">Alles erledigt</div>';
+        root.innerHTML = `<div class="cal-empty">${t('Alles erledigt')}</div>`;
         return;
       }
       const items = tasks.map((task) => {
@@ -411,7 +417,7 @@
           </div>`;
       });
       const more = total - tasks.length;
-      if (more > 0) items.push(`<div class="task-more">und ${more} weitere</div>`);
+      if (more > 0) items.push(`<div class="task-more">${t('und {0} weitere', more)}</div>`);
       root.innerHTML = items.join('');
     };
 
@@ -451,7 +457,7 @@
   function homeAssistantView(body, widget) {
     const cfg = widget.config || {};
     const decimals = Number.isInteger(cfg.decimals) ? cfg.decimals : 1;
-    const numberFmt = new Intl.NumberFormat('de-DE', { maximumFractionDigits: decimals });
+    const numberFmt = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: decimals });
     const root = document.createElement('div');
     root.className = `ha ha-${cfg.layout === 'tiles' ? 'tiles' : 'list'}`;
     body.append(root);
@@ -459,8 +465,8 @@
     const valueOf = (e) => {
       if (typeof e.number === 'number') return [numberFmt.format(e.number), e.unit || ''];
       const binary = e.domain === 'binary_sensor' ? HA_BINARY[e.device_class] : null;
-      if (binary && (e.state === 'on' || e.state === 'off')) return [binary[e.state === 'on' ? 0 : 1], ''];
-      return [HA_STATES[e.state] ?? e.state, ''];
+      if (binary && (e.state === 'on' || e.state === 'off')) return [t(binary[e.state === 'on' ? 0 : 1]), ''];
+      return [HA_STATES[e.state] === undefined ? e.state : t(HA_STATES[e.state]), ''];
     };
 
     return {
@@ -488,7 +494,7 @@
     root.className = 'rest';
     body.append(root);
     const decimals = Number.isInteger(cfg.decimals) ? cfg.decimals : 1;
-    const numberFmt = new Intl.NumberFormat('de-DE', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+    const numberFmt = new Intl.NumberFormat(LOCALE, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 
     return {
       update(p) {
@@ -504,7 +510,7 @@
   }
 
   function unknownView(body, widget) {
-    body.innerHTML = `<div class="w-note">Unbekannter Widget-Typ „${esc(widget.widget_type)}“</div>`;
+    body.innerHTML = `<div class="w-note">${esc(t('Unbekannter Widget-Typ „{0}“', widget.widget_type))}</div>`;
     return {};
   }
 
@@ -517,7 +523,7 @@
     root.className = `photos fit-${cfg.fit === 'contain' ? 'contain' : 'cover'}`;
     body.append(root);
     if (!photos.length) {
-      root.innerHTML = '<div class="photos-empty">Noch keine Fotos</div>';
+      root.innerHTML = `<div class="photos-empty">${t('Noch keine Fotos')}</div>`;
       return {};
     }
 
@@ -600,12 +606,12 @@
     root.className = 'webpage';
     body.append(root);
     if (!/^https?:\/\//i.test(cfg.url || '')) {
-      root.innerHTML = '<div class="w-note">Noch keine Adresse</div>';
+      root.innerHTML = `<div class="w-note">${t('Noch keine Adresse')}</div>`;
       return {};
     }
     const zoom = Math.min(Math.max(Number(cfg.zoom) || 100, 25), 300) / 100;
     const frame = document.createElement('iframe');
-    frame.title = widget.title || 'Webseite';
+    frame.title = widget.title || t('Webseite');
     // Ohne „allow-top-navigation“ kann die eingebettete Seite das Display nicht wegnavigieren.
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
     frame.referrerPolicy = 'no-referrer';
@@ -853,7 +859,7 @@
       else for (const item of this.items.values()) item.el.classList.toggle('is-offpage', (item.widget.page || 0) !== page);
 
       const empty = !this.opts.editor && widgets.length === 0;
-      if (empty) this.showSetup('Dieses Display ist noch leer', state.setup);
+      if (empty) this.showSetup(t('Dieses Display ist noch leer'), state.setup);
       else this.overlay.hidden = true;
     }
 
@@ -873,7 +879,7 @@
       if (hasData) {
         item.view.update?.(entry.payload);
       } else {
-        item.note.textContent = entry.last_error || 'Daten werden geladen …';
+        item.note.textContent = translate(entry.last_error) || t('Daten werden geladen …');
         item.note.classList.toggle('is-error', !!entry.last_error);
       }
     }
@@ -886,7 +892,7 @@
           <div class="setup-brand">Lumi<span>core</span></div>
           <div class="setup-headline">${esc(headline)}</div>
           <div class="setup-qr">${setup.qr_svg || ''}</div>
-          <div class="setup-hint">Code scannen oder im Browser öffnen, um das Display einzurichten</div>
+          <div class="setup-hint">${t('Code scannen oder im Browser öffnen, um das Display einzurichten')}</div>
           <div class="setup-url">${esc(setup.admin_url)}</div>
         </div>`;
     }
@@ -940,6 +946,7 @@
     const match = location.pathname.match(/^\/display\/([^/]+)/);
     const slug = match ? decodeURIComponent(match[1]) : 'default';
     const stage = new Stage(el);
+    window.I18N.apply(document.body);
     let bootId = null;
     let offlineTimer;
 
@@ -951,6 +958,8 @@
             // Nach einem Server-Neustart (z. B. Update) die Seite samt Assets neu laden.
             if (bootId && bootId !== msg.boot_id) return location.reload();
             bootId = msg.boot_id;
+            // Lädt die Seite neu, wenn in der Verwaltung eine andere Sprache gewählt wurde.
+            window.I18N.sync(msg.settings?.language);
             stage.apply(msg);
             break;
           case 'data':
@@ -962,7 +971,7 @@
           case 'missing':
           case 'gone':
             stage.clear();
-            stage.showSetup(`Das Display „${slug}“ gibt es nicht`, msg.setup);
+            stage.showSetup(t('Das Display „{0}“ gibt es nicht', slug), msg.setup);
             break;
         }
       },

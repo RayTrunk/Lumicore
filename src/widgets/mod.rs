@@ -326,7 +326,7 @@ pub fn schema(key: &str) -> Value {
                     "x-enum-labels": ["Klein", "Mittel", "Groß", "Sehr groß"]
                 },
                 "align": {
-                    "type": "string", "title": "Ausrichtung", "default": "left",
+                    "type": "string", "title": "Textausrichtung", "default": "left",
                     "enum": ["left", "center", "right"],
                     "x-enum-labels": ["Linksbündig", "Zentriert", "Rechtsbündig"]
                 }

@@ -500,6 +500,9 @@ async fn update_layout(
 #[derive(Deserialize)]
 struct GeocodeQuery {
     q: String,
+    /// Sprache der Ortsnamen; alles außer „en“ liefert deutsche Namen.
+    #[serde(default)]
+    lang: Option<String>,
 }
 
 async fn geocode(State(state): State<AppState>, Query(query): Query<GeocodeQuery>) -> AppResult<Json<Vec<Value>>> {
@@ -507,7 +510,8 @@ async fn geocode(State(state): State<AppState>, Query(query): Query<GeocodeQuery
     if q.chars().count() < 2 {
         return Ok(Json(Vec::new()));
     }
-    widgets::weather::geocode(state.broker.http(), q)
+    let lang = if query.lang.as_deref() == Some("en") { "en" } else { "de" };
+    widgets::weather::geocode(state.broker.http(), q, lang)
         .await
         .map(Json)
         .map_err(|e| AppError::Upstream(format!("Ortssuche fehlgeschlagen: {e:#}")))
@@ -519,6 +523,7 @@ async fn settings_json(state: &AppState) -> AppResult<Value> {
     Ok(json!({
         "timezone": db::get_setting(&state.pool, "timezone").await?.unwrap_or_default(),
         "units": db::get_setting(&state.pool, "units").await?.unwrap_or_else(|| "metric".into()),
+        "language": language(&state.pool).await?,
         "has_password": db::get_setting(&state.pool, PASSWORD_KEY).await?.is_some(),
         "setup_done": setup_done(state).await?,
         // Vorbelegung für das Verbinden weiterer Microsoft-Konten.
@@ -540,6 +545,14 @@ pub(crate) fn clean_timezone(raw: &str) -> AppResult<&str> {
         return Err(AppError::BadRequest(format!("Unbekannte Zeitzone „{timezone}“")));
     }
     Ok(timezone)
+}
+
+/// Sprachen der Oberfläche; „auto“ richtet sich nach dem Browser.
+pub const LANGUAGES: &[&str] = &["auto", "de", "en"];
+
+/// Die eingestellte Sprache der Oberfläche, für Verwaltung und Displays.
+pub async fn language(pool: &sqlx::SqlitePool) -> AppResult<String> {
+    Ok(db::get_setting(pool, "language").await?.unwrap_or_else(|| "auto".into()))
 }
 
 pub(crate) fn clean_units(units: &str) -> AppResult<&str> {
@@ -576,6 +589,8 @@ struct SettingsInput {
     timezone: Option<String>,
     #[serde(default)]
     units: Option<String>,
+    #[serde(default)]
+    language: Option<String>,
     /// Fehlt das Feld, bleibt das Passwort unverändert; ein leerer Wert entfernt es.
     #[serde(default)]
     admin_password: Option<String>,
@@ -587,6 +602,18 @@ async fn update_settings(State(state): State<AppState>, Json(input): Json<Settin
     }
     if let Some(units) = input.units.as_deref() {
         db::set_setting(&state.pool, "units", clean_units(units)?).await?;
+    }
+    if let Some(wanted) = input.language.as_deref() {
+        if !LANGUAGES.contains(&wanted) {
+            return Err(AppError::BadRequest("Unbekannte Sprache".into()));
+        }
+        if language(&state.pool).await? != wanted {
+            db::set_setting(&state.pool, "language", wanted).await?;
+            // Die Displays erfahren die Sprache mit ihrem nächsten Zustand.
+            for display in db::list_displays(&state.pool).await? {
+                state.broker.publish(Event::Layout { display_id: display.id });
+            }
+        }
     }
     if let Some(password) = input.admin_password {
         if password.is_empty() {

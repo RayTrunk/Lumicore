@@ -23,7 +23,7 @@
       <div id="palette" class="palette" aria-label="Widget hinzufügen"></div>
       <div id="pages" class="pages" role="group" aria-label="Seiten des Displays"></div>
       <div class="canvas-wrap">
-        <div id="stage"></div>
+        <div id="stage" translate="no"></div>
       </div>
       <p class="hint" id="editor-hint">Widgets ziehen, um sie zu verschieben. Die Ecke unten rechts ändert die Größe. Antippen öffnet die Einstellungen. Mit der Tastatur: Tab wählt ein Widget, Pfeiltasten verschieben es, Umschalt + Pfeiltasten ändern die Größe, Enter öffnet die Einstellungen.</p>
       <div id="live" class="sr-only" aria-live="polite"></div>
@@ -46,6 +46,15 @@
           <option value="metric">Metrisch (°C, km/h)</option>
           <option value="imperial">Imperial (°F, mph)</option>
         </select>
+      </label>
+      <label class="field">
+        <span>Sprache</span>
+        <select name="language">
+          <option value="auto">Automatisch (Sprache des Browsers)</option>
+          <option value="de" translate="no">Deutsch</option>
+          <option value="en" translate="no">English</option>
+        </select>
+        <small>Gilt für die Verwaltung und alle Displays.</small>
       </label>
       <label class="field">
         <span>Admin-Passwort</span>
@@ -219,6 +228,7 @@
 
   <div id="toast" class="toast" role="status" popover="manual"></div>
 
+  <script src="/assets/i18n.js"></script>
   <script src="/assets/app.js"></script>
   <script src="/assets/admin.js"></script>
 </body>

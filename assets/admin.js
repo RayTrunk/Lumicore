@@ -3,6 +3,9 @@
   'use strict';
 
   const { Stage, connect, place, esc } = window.Lumicore;
+  // `tr` setzt Texte zusammen; alles Übrige übersetzt I18N.watch() beim Einfügen in die Seite.
+  const { t: tr, translate, locale: LOCALE } = window.I18N;
+  window.I18N.watch();
   const $ = (selector, root = document) => root.querySelector(selector);
 
   const S = {
@@ -54,7 +57,7 @@
     });
     if (response.status === 204) return null;
     const data = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(data?.error || `Anfrage fehlgeschlagen (HTTP ${response.status})`);
+    if (!response.ok) throw new Error(translate(data?.error) || tr('Anfrage fehlgeschlagen (HTTP {0})', response.status));
     return data;
   }
 
@@ -109,7 +112,7 @@
 
   function renderTabs() {
     $('#tabs').innerHTML = S.displays
-      .map((d) => `<button type="button" class="tab${d.id === S.display?.id ? ' is-active' : ''}" data-id="${d.id}">${esc(d.name)}</button>`)
+      .map((d) => `<button type="button" class="tab${d.id === S.display?.id ? ' is-active' : ''}" data-id="${d.id}" translate="no">${esc(d.name)}</button>`)
       .join('');
     if (S.display) $('#open-display').href = `/display/${encodeURIComponent(S.display.slug)}`;
   }
@@ -283,8 +286,9 @@
   function label(widget) {
     const kind = kindOf(widget.widget_type);
     const title = widget.title ? ` „${widget.title}“` : '';
-    const hidden = widget.enabled ? '' : ', ausgeblendet';
-    return `${kind?.name || widget.widget_type}${title}: Spalte ${widget.grid_x + 1}, Zeile ${widget.grid_y + 1}, ${widget.grid_w} breit, ${widget.grid_h} hoch${hidden}`;
+    const hidden = widget.enabled ? '' : tr(', ausgeblendet');
+    const name = `${tr(kind?.name || widget.widget_type)}${title}`;
+    return tr('{0}: Spalte {1}, Zeile {2}, {3} breit, {4} hoch', name, widget.grid_x + 1, widget.grid_y + 1, widget.grid_w, widget.grid_h) + hidden;
   }
 
   function describe(item) {
@@ -393,7 +397,7 @@
   function decorate(el, id) {
     const handle = document.createElement('div');
     handle.className = 'handle';
-    handle.title = 'Größe ändern';
+    handle.title = tr('Größe ändern');
     // Für Tastatur und Screenreader gibt es Pfeiltasten und die Felder im Panel.
     handle.setAttribute('aria-hidden', 'true');
     el.append(handle);
@@ -813,7 +817,7 @@
       attempt(() => api('POST', `/displays/${d.id}/reload`), 'Display lädt neu'),
     );
     $('#delete-display').addEventListener('click', async () => {
-      if (!confirm(`Display „${d.name}“ mit allen Widgets löschen?`)) return;
+      if (!confirm(tr('Display „{0}“ mit allen Widgets löschen?', d.name))) return;
       const done = await attempt(async () => {
         await api('DELETE', `/displays/${d.id}`);
         return true;
@@ -1023,13 +1027,13 @@
     const select = $('select', picker);
     const filter = $('.picker-filter', picker);
     const results = $('.results', picker);
-    const accountName = (id) => S.accounts.find((a) => a.id === id)?.name || 'entferntes Konto';
+    const accountName = (id) => S.accounts.find((a) => a.id === id)?.name || tr('entferntes Konto');
 
     const draw = () => {
       list.innerHTML = readList(input)
         .map(
           (s, i) => `<li>
-              <span>${esc(s.name || noun)}<small>${esc(accountName(s.account))}</small></span>
+              <span translate="no">${esc(s.name || tr(noun))}<small>${esc(accountName(s.account))}</small></span>
               <button type="button" data-index="${i}" aria-label="${esc(s.name || noun)} entfernen">×</button>
             </li>`,
         )
@@ -1114,13 +1118,13 @@
     if (!el || !widget) return;
     const status = widget.status || {};
     const time = status.updated_at
-      ? new Date(status.updated_at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'medium' })
+      ? new Date(status.updated_at).toLocaleString(LOCALE, { dateStyle: 'short', timeStyle: 'medium' })
       : null;
     el.classList.toggle('is-error', !!status.last_error);
     if (status.last_error) {
-      el.textContent = `Fehler: ${status.last_error}${time ? ` (letzter gültiger Stand: ${time})` : ''}`;
+      el.textContent = tr('Fehler: {0}', translate(status.last_error)) + (time ? tr(' (letzter gültiger Stand: {0})', time) : '');
     } else {
-      el.textContent = time ? `Zuletzt aktualisiert: ${time}` : 'Noch keine Daten abgerufen';
+      el.textContent = time ? tr('Zuletzt aktualisiert: {0}', time) : tr('Noch keine Daten abgerufen');
     }
   }
 
@@ -1234,7 +1238,7 @@
     });
 
     $('#delete-widget').addEventListener('click', async () => {
-      if (!confirm('Dieses Widget löschen?')) return;
+      if (!confirm(tr('Dieses Widget löschen?'))) return;
       const done = await attempt(async () => {
         await api('DELETE', `/widgets/${widget.id}`);
         return true;
@@ -1255,7 +1259,7 @@
         const query = geoInput.value.trim();
         if (query.length < 2) return;
         results.innerHTML = '<div class="none">Suche …</div>';
-        const places = await attempt(() => api('GET', `/geocode?q=${encodeURIComponent(query)}`));
+        const places = await attempt(() => api('GET', `/geocode?q=${encodeURIComponent(query)}&lang=${window.I18N.lang}`));
         if (!places) return (results.innerHTML = '');
         if (!places.length) return (results.innerHTML = '<div class="none">Kein Ort gefunden</div>');
         results.innerHTML = places
@@ -1290,6 +1294,7 @@
     const el = settingsForm.elements;
     el.timezone.value = S.settings.timezone;
     el.units.value = S.settings.units;
+    el.language.value = S.settings.language || 'auto';
     el.admin_password.value = '';
     el.remove_password.checked = false;
     $('#remove-password-row').hidden = !S.settings.has_password;
@@ -1304,13 +1309,15 @@
   settingsForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const el = settingsForm.elements;
-    const body = { timezone: el.timezone.value.trim(), units: el.units.value };
+    const body = { timezone: el.timezone.value.trim(), units: el.units.value, language: el.language.value };
     if (el.remove_password.checked) body.admin_password = '';
     else if (el.admin_password.value) body.admin_password = el.admin_password.value;
     const saved = await attempt(() => api('PUT', '/settings', body), 'Einstellungen gespeichert');
     if (!saved) return;
     S.settings = saved;
     dialog.close();
+    // Lädt die Verwaltung neu, wenn eine andere Sprache gewählt wurde.
+    window.I18N.sync(saved.language);
   });
 
   // --------------------------------------------------------------- Konten
@@ -1332,7 +1339,7 @@
       ? S.accounts
           .map(
             (a) => `<li>
-                <span><strong>${esc(a.name)}</strong><small>${esc(KIND_LABELS[a.kind] || a.kind)} · ${esc(a.detail)}</small></span>
+                <span><strong translate="no">${esc(a.name)}</strong><small>${esc(KIND_LABELS[a.kind] || a.kind)} · ${esc(a.detail)}</small></span>
                 <button class="btn danger" type="button" data-remove="${esc(a.id)}" aria-label="Konto ${esc(a.name)} entfernen">Entfernen</button>
               </li>`,
           )
@@ -1381,7 +1388,7 @@
     const button = event.target.closest('[data-remove]');
     if (!button) return;
     const account = S.accounts.find((a) => a.id === button.dataset.remove);
-    if (!confirm(`Konto „${account?.name}“ entfernen? Seine Kalender verschwinden aus allen Widgets.`)) return;
+    if (!confirm(tr('Konto „{0}“ entfernen? Seine Kalender verschwinden aus allen Widgets.', account?.name))) return;
     const done = await attempt(async () => {
       await api('DELETE', `/accounts/${button.dataset.remove}`);
       return true;
@@ -1489,15 +1496,19 @@
     const info = await attempt(() => api('POST', '/import?preview=true', file));
     if (!info) return;
     importBackup = file;
-    const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const count = (n, one, many) => (n === 1 ? tr(one) : tr(many, n));
     const date = new Date(info.exported_at);
     const when = Number.isNaN(date.getTime())
       ? ''
-      : ` vom ${date.toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}`;
+      : tr(' vom {0}', date.toLocaleString(LOCALE, { dateStyle: 'medium', timeStyle: 'short' }));
     $('#import-summary').textContent =
-      `Die Sicherung${when} enthält ${count(info.displays, 'Display', 'Displays')}, ` +
-      `${count(info.widgets, 'Widget', 'Widgets')} und ${count(info.photos, 'Foto', 'Fotos')}. ` +
-      'Sie ersetzt alle vorhandenen Displays, Widgets und Einstellungen. Das Admin-Passwort bleibt, wie es ist.';
+      tr(
+        'Die Sicherung{0} enthält {1}, {2} und {3}. ',
+        when,
+        count(info.displays, '1 Display', '{0} Displays'),
+        count(info.widgets, '1 Widget', '{0} Widgets'),
+        count(info.photos, '1 Foto', '{0} Fotos'),
+      ) + tr('Sie ersetzt alle vorhandenen Displays, Widgets und Einstellungen. Das Admin-Passwort bleibt, wie es ist.');
     importDialog.showModal();
   });
 
@@ -1542,7 +1553,7 @@
     const query = input.value.trim();
     if (query.length < 2) return;
     results.innerHTML = '<div class="none">Suche …</div>';
-    const places = await attempt(() => api('GET', `/geocode?q=${encodeURIComponent(query)}`));
+    const places = await attempt(() => api('GET', `/geocode?q=${encodeURIComponent(query)}&lang=${window.I18N.lang}`));
     if (!places) return (results.innerHTML = '');
     if (!places.length) return (results.innerHTML = '<div class="none">Kein Ort gefunden</div>');
     results.innerHTML = places
@@ -1607,6 +1618,8 @@
   async function init() {
     try {
       [S.meta, S.settings] = await Promise.all([api('GET', '/meta'), api('GET', '/settings')]);
+      // Lädt die Seite neu, wenn der Server eine andere Sprache vorgibt als zuletzt gemerkt.
+      window.I18N.sync(S.settings.language);
       await loadDisplays();
       S.accounts = await api('GET', '/accounts');
     } catch (error) {

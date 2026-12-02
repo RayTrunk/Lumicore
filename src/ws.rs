@@ -50,7 +50,10 @@ pub async fn snapshot(state: &AppState, display: &Display) -> sqlx::Result<Value
         "display": display,
         "widgets": list,
         "data": data,
-        "settings": { "timezone": timezone },
+        "settings": {
+            "timezone": timezone,
+            "language": db::get_setting(&state.pool, "language").await?.unwrap_or_else(|| "auto".into()),
+        },
         "setup": setup_info(state),
         "background": crate::background::current(&state.pool, &display.theme).await,
     }))

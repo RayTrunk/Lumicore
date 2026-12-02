@@ -82,8 +82,8 @@ pub async fn fetch(ctx: &FetchCtx, cfg: &Value) -> Result<Value> {
 }
 
 /// Ortssuche über die Geocoding-API von Open-Meteo.
-pub async fn geocode(http: &reqwest::Client, query: &str) -> Result<Vec<Value>> {
-    let params = [("name", query), ("count", "8"), ("language", "de"), ("format", "json")];
+pub async fn geocode(http: &reqwest::Client, query: &str, lang: &str) -> Result<Vec<Value>> {
+    let params = [("name", query), ("count", "8"), ("language", lang), ("format", "json")];
     let bytes = read_limited(http.get(GEOCODE_URL).query(&params), MAX_BYTES)
         .await
         .context("Open-Meteo Geocoding")?;

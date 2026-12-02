@@ -719,6 +719,10 @@ body {
   opacity: 0.4;
 }
 
+:lang(en) .stage.editor .text:empty::before {
+  content: "No text";
+}
+
 /* --------------------------------------------------------------- Webseite */
 
 .webpage {
