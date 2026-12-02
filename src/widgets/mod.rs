@@ -186,8 +186,8 @@ pub fn schema(key: &str) -> Value {
                 "" => "Wie das Display",
                 "inter" => "Inter",
                 "roboto" => "Roboto",
-                "serif" => "Serif",
-                "mono" => "Monospace",
+                "serif" => "Source Serif",
+                "mono" => "JetBrains Mono",
                 other => other,
             })
             .collect();

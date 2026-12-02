@@ -83,8 +83,9 @@ chromium --kiosk --noerrdialogs "$(lumicore --kiosk-url default)"
 | `youtube` | Plays a video, a live stream or a playlist from YouTube, muted and looping by default |
 
 The font is chosen per display. Every widget with text can deviate from it and use a font
-of its own. Lumicore does not ship font files: Inter, Roboto and the other fonts only show
-if they are installed on the display device; otherwise a similar system font is used.
+of its own. Inter, Roboto, Source Serif 4 and JetBrains Mono are built into the binary (SIL
+Open Font License 1.1, see `assets/fonts/`) and therefore look the same on every device.
+They cover Latin scripts; other scripts are shown in a font of the device.
 
 Photos are scaled down in the browser to at most 2560 px on the long edge and then live
 in a folder next to the database (`lumicore.db` → `lumicore.media/`). JPEG, PNG, WebP,
@@ -116,6 +117,10 @@ server downloads a different picture from it every day (`media:content`, enclosu
 first image in an entry's text). The author named in the feed appears in the credit.
 Whether the pictures of a feed may be used is for you to check; many feeds show copyrighted
 photos that are at most suitable for private use.
+
+Also built in is the archive of Chromecast backdrop images at luke.lol, which Lumicore
+reads through its RSS feed. These photos are copyrighted and not freely licensed; the
+source is meant for private use only.
 
 The browser does not talk to third parties. The server fetches all sources, stores the
 last valid state in SQLite and pushes changes to the displays over a WebSocket. If a

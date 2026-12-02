@@ -475,6 +475,10 @@
     'Für den Bild-Feed fehlt die Adresse': 'The image feed needs an address',
     'Bild-Feed': 'Image feed',
 
+    'Chromecast-Hintergründe – Archiv von luke.lol': 'Chromecast backdrops – archive at luke.lol',
+    'Lumicore lädt täglich ein Bild aus dem Archiv der Chromecast-Hintergrundbilder auf luke.lol. Die Fotos sind urheberrechtlich geschützt und nicht frei lizenziert; gedacht ist das nur für den privaten Gebrauch, die Nutzung liegt in deiner Verantwortung. Der Bildnachweis sollte eingeblendet bleiben.': 'Lumicore downloads a picture a day from the archive of Chromecast backdrop images at luke.lol. The photos are copyrighted and not freely licensed; this is meant for private use only and is your responsibility. The credit should stay visible.',
+    'Chromecast-Archiv': 'Chromecast archive',
+
     // ----------------------------------------------- Meldungen des Servers
     'Das Konto wurde entfernt': 'The account has been removed',
     'Unbekannte Kontoart „{0}“': 'Unknown account type “{0}”',

@@ -40,7 +40,7 @@
     [1024, 600, '7-Zoll-Panel · 1024 × 600'],
   ];
   const BACKGROUNDS = { '#000000': 'Mirror-Black (OLED, Spionspiegel)', '#0f172a': 'Slate (normales Display)' };
-  const FONT_LABELS = { inter: 'Inter (Standard)', roboto: 'Roboto', serif: 'Serif', mono: 'Monospace' };
+  const FONT_LABELS = { inter: 'Inter (Standard)', roboto: 'Roboto', serif: 'Source Serif', mono: 'JetBrains Mono' };
 
   const stage = new Stage($('#stage'), { editor: true, onWidget: decorate });
   const panel = $('#panel');
@@ -734,6 +734,7 @@
                 ['flickr', 'Flickr – Foto zum Suchbegriff'],
                 ['europeana', 'Europeana – Werk zum Suchbegriff'],
                 ['feed', 'Bild-Feed – Bilder aus einem RSS- oder Atom-Feed'],
+                ['chromecast', 'Chromecast-Hintergründe – Archiv von luke.lol'],
               ],
               t.bg_source || 'none',
             )}</select>`,
@@ -830,6 +831,7 @@
       unsplash: 'Braucht einen Access Key von Unsplash, einzutragen unter „Einstellungen“. Das Display lädt das Bild direkt von Unsplash, wie es dessen Richtlinien verlangen. Diese Richtlinien sehen die API nicht für automatische Hintergrundbild-Anwendungen vor; die Nutzung liegt in deiner Verantwortung.',
       flickr: 'Braucht einen API-Schlüssel von Flickr, einzutragen unter „Einstellungen“. Lumicore sucht nur unter frei lizenzierten Fotos; der Bildnachweis sollte eingeblendet bleiben. Dieses Produkt nutzt die Flickr-API, ist aber nicht von SmugMug, Inc. unterstützt oder zertifiziert.',
       europeana: 'Braucht einen API-Schlüssel von Europeana, einzutragen unter „Einstellungen“. Lumicore sucht nur unter frei verwendbaren Werken aus europäischen Museen und Archiven; der Bildnachweis sollte eingeblendet bleiben.',
+      chromecast: 'Lumicore lädt täglich ein Bild aus dem Archiv der Chromecast-Hintergrundbilder auf luke.lol. Die Fotos sind urheberrechtlich geschützt und nicht frei lizenziert; gedacht ist das nur für den privaten Gebrauch, die Nutzung liegt in deiner Verantwortung. Der Bildnachweis sollte eingeblendet bleiben.',
       feed: 'Der Server liest den Feed und lädt die Bilder, das Display spricht nicht mit der Quelle. Ob die Bilder verwendet werden dürfen, hängt vom Feed ab und liegt in deiner Verantwortung; der Bildnachweis sollte eingeblendet bleiben.',
     };
     const SEARCH_SOURCES = ['unsplash', 'flickr', 'europeana'];

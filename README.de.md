@@ -85,9 +85,10 @@ chromium --kiosk --noerrdialogs "$(lumicore --kiosk-url default)"
 | `youtube` | Spielt ein Video, einen Livestream oder eine Playlist von YouTube, standardmäßig ohne Ton und in Endlosschleife |
 
 Die Schrift wird pro Display gewählt. Jedes Widget mit Text kann davon abweichen und eine
-eigene Schrift bekommen. Lumicore liefert keine Schriftdateien mit: Inter, Roboto und die
-anderen Schriften erscheinen nur, wenn sie auf dem Gerät des Displays installiert sind,
-sonst greift eine ähnliche Systemschrift.
+eigene Schrift bekommen. Inter, Roboto, Source Serif 4 und JetBrains Mono stecken in der
+Binary (SIL Open Font License 1.1, siehe `assets/fonts/`) und sehen deshalb auf jedem Gerät
+gleich aus. Enthalten sind die Zeichen lateinischer Schriftsysteme; andere Schriftsysteme
+zeigt das Gerät in einer eigenen Schrift.
 
 Fotos werden im Browser auf höchstens 2560 px Kantenlänge verkleinert und liegen danach
 in einem Ordner neben der Datenbank (`lumicore.db` → `lumicore.media/`). Erlaubt sind
@@ -121,6 +122,10 @@ und der Server lädt täglich ein anderes Bild daraus (`media:content`, Anhänge
 Bild im Text einer Meldung). Der Urheber aus dem Feed erscheint im Bildnachweis. Ob die
 Bilder eines Feeds verwendet werden dürfen, muss jeder selbst prüfen; viele Feeds zeigen
 urheberrechtlich geschützte Fotos, die höchstens für den privaten Gebrauch taugen.
+
+Fest eingebaut ist außerdem das Archiv der Chromecast-Hintergrundbilder auf luke.lol, das
+Lumicore über dessen RSS-Feed liest. Diese Fotos sind urheberrechtlich geschützt und nicht
+frei lizenziert; die Quelle ist nur für den privaten Gebrauch gedacht.
 
 Der Browser spricht nicht mit Drittanbietern. Der Server ruft alle Quellen ab, speichert den
 letzten gültigen Stand in SQLite und sendet Änderungen per WebSocket an die Displays.

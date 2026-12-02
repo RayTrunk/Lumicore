@@ -32,7 +32,8 @@ pub struct Theme {
     pub page_interval: i64,
     /// Hintergrundbild: `none`, `upload` (eigenes Foto), `bing` oder `wikimedia` (Bild des
     /// Tages), `unsplash`, `flickr` oder `europeana` (täglich ein Bild zum Suchbegriff),
-    /// `feed` (täglich ein Bild aus einem RSS- oder Atom-Feed).
+    /// `feed` (täglich ein Bild aus einem RSS- oder Atom-Feed), `chromecast` (täglich ein Bild
+    /// aus dem Archiv der Chromecast-Hintergründe auf luke.lol).
     pub bg_source: String,
     /// Dateiname des eigenen Fotos im Medienordner.
     pub bg_image: String,

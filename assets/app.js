@@ -10,7 +10,7 @@
   const FONTS = {
     inter: '"Inter", "Roboto", system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif',
     roboto: '"Roboto", "Inter", system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif',
-    serif: '"Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif',
+    serif: '"Source Serif 4", "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif',
     mono: '"JetBrains Mono", "SF Mono", "Cascadia Mono", Consolas, "Liberation Mono", monospace',
   };
 

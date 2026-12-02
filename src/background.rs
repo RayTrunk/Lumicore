@@ -21,7 +21,10 @@ use crate::models::{Display, Theme};
 use crate::widgets::{feed, read_limited};
 use crate::{db, media, AppState};
 
-pub const SOURCES: &[&str] = &["none", "upload", "bing", "wikimedia", "unsplash", "flickr", "europeana", "feed"];
+pub const SOURCES: &[&str] = &["none", "upload", "bing", "wikimedia", "unsplash", "flickr", "europeana", "feed", "chromecast"];
+/// Quelle „Chromecast-Archiv“: die Hintergrundbilder von Chromecast, gesammelt auf luke.lol.
+pub const CHROMECAST: &str = "chromecast";
+const CHROMECAST_FEED: &str = "https://luke.lol/chromecast_rss.php";
 /// Quelle „Bild-Feed“: täglich ein Bild aus einem RSS- oder Atom-Feed, dessen Adresse der Nutzer einträgt.
 pub const FEED: &str = "feed";
 /// Quellen, die von sich aus täglich ein neues Bild anbieten.
@@ -61,6 +64,7 @@ fn label(source: &str) -> &str {
         "bing" => "Bing",
         "wikimedia" => "Wikimedia Commons",
         "feed" => "Bild-Feed",
+        "chromecast" => "Chromecast-Archiv",
         other => other,
     }
 }
@@ -82,7 +86,7 @@ struct Slot {
 impl Slot {
     fn of(theme: &Theme) -> Option<Slot> {
         let source = theme.bg_source.as_str();
-        if DAILY.contains(&source) {
+        if DAILY.contains(&source) || source == CHROMECAST {
             Some(Slot { source: source.into(), query: String::new() })
         } else if SEARCH.contains(&source) {
             let query = clean_query(&theme.bg_query).to_lowercase();
@@ -98,7 +102,7 @@ impl Slot {
 
     /// Quellen, die bei jeder Anfrage etwas anderes liefern und deshalb nur einmal am Tag gefragt werden.
     fn searched(&self) -> bool {
-        SEARCH.contains(&self.source.as_str()) || self.source == FEED
+        SEARCH.contains(&self.source.as_str()) || self.source == FEED || self.source == CHROMECAST
     }
 
     /// Name der Einstellung, unter der das aktuelle Bild dieses Bezugs vermerkt ist.
@@ -400,9 +404,10 @@ async fn offers(state: &AppState, slot: &Slot, today: &str) -> Result<Vec<Offer>
 
     // Jeden Tag ein anderer Treffer, aber innerhalb eines Tages immer derselbe.
     let seed = now.date_naive().num_days_from_ce().unsigned_abs() as usize;
-    if source == FEED {
-        let bytes = read_limited(http.get(&slot.query), META_BYTES).await?;
-        return feed_offers(&feed::decode(&bytes), &slot.query, seed, today);
+    if source == FEED || source == CHROMECAST {
+        let url = if source == CHROMECAST { CHROMECAST_FEED } else { slot.query.as_str() };
+        let bytes = read_limited(http.get(url), META_BYTES).await?;
+        return feed_offers(&feed::decode(&bytes), url, seed, today);
     }
     let key = api_key(&state.pool, source).await?;
     let mut found = match source {
@@ -826,6 +831,10 @@ mod tests {
         assert_eq!(Slot::of(&theme(" https://example.org/Feed ")).unwrap().setting(), "background_feed:https://example.org/Feed");
         assert!(Slot::of(&theme("")).is_none());
         assert!(Slot::of(&theme("https://example.org/f")).unwrap().searched());
+
+        let archive = Slot::of(&Theme { bg_source: "chromecast".into(), ..Theme::default() }).unwrap();
+        assert_eq!(archive.setting(), "background_chromecast");
+        assert!(archive.searched());
     }
 
     #[test]
